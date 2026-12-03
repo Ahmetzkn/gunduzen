@@ -1,0 +1,630 @@
+import { Ionicons } from '@expo/vector-icons';
+import * as Haptics from 'expo-haptics';
+import { useFocusEffect, useRouter } from 'expo-router';
+import React, { useCallback, useState } from 'react';
+import {
+  Alert,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { AddTaskModal } from '@/components/AddTaskModal';
+import { Palette, Radius, Spacing, TAG_COLORS } from '@/constants/theme';
+import {
+  addTemplateItem,
+  applyTemplateToDate,
+  createTemplate,
+  deleteTemplate,
+  deleteTemplateItem,
+  getTemplatesWithItems,
+} from '@/db/repository';
+import { TemplateWithItems, TimeSlot } from '@/types/models';
+import { getTodayStr, TIME_SLOT_META } from '@/utils/date';
+
+export default function TemplatesScreen() {
+  const router = useRouter();
+  const [templates, setTemplates] = useState<TemplateWithItems[]>([]);
+  const [expandedId, setExpandedId] = useState<number | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  // Create Template Modal
+  const [newTplModal, setNewTplModal] = useState(false);
+  const [tplName, setTplName] = useState('');
+  const [tplDesc, setTplDesc] = useState('');
+  const [tplColor, setTplColor] = useState(TAG_COLORS[0]);
+
+  // Add Item to Template Modal
+  const [addItemForTplId, setAddItemForTplId] = useState<number | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    setTimeout(() => {
+      setToast((curr) => (curr === msg ? null : curr));
+    }, 2600);
+  }, []);
+
+  const loadTemplates = useCallback(async () => {
+    const data = await getTemplatesWithItems();
+    setTemplates(data);
+    setExpandedId((prev) => (prev === null && data.length > 0 ? data[0].id : prev));
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadTemplates();
+    }, [loadTemplates])
+  );
+
+  const handleApplyToToday = async (tpl: TemplateWithItems) => {
+    const today = getTodayStr();
+    const { addedCount, skippedCount } = await applyTemplateToDate(tpl.id, today);
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+
+    if (addedCount > 0) {
+      Alert.alert(
+        'Bugüne Aktarıldı',
+        `"${tpl.name}" şablonundan ${addedCount} görev bugüne eklendi.${
+          skippedCount > 0 ? ` (${skippedCount} görev zaten vardı.)` : ''
+        }`,
+        [
+          { text: 'Burada Kal', style: 'cancel' },
+          { text: 'Bugüne Git', onPress: () => router.push('/') },
+        ]
+      );
+    } else if (skippedCount > 0) {
+      showToast('Bu şablonun görevleri zaten bugünde mevcut.');
+    } else {
+      showToast('Şablonda aktarılacak görev yok.');
+    }
+  };
+
+  const handleCreateTemplate = async () => {
+    const name = tplName.trim();
+    if (!name) return;
+    const newId = await createTemplate({
+      name,
+      description: tplDesc.trim() || null,
+      color: tplColor,
+    });
+    setNewTplModal(false);
+    setTplName('');
+    setTplDesc('');
+    await loadTemplates();
+    setExpandedId(newId);
+    showToast(`"${name}" şablonu oluşturuldu`);
+  };
+
+  const handleDeleteTemplate = (tpl: TemplateWithItems) => {
+    Alert.alert(
+      'Şablonu Sil',
+      `"${tpl.name}" şablonu ve içindeki tüm maddeler silinsin mi? (Bugüne aktarılmış görevler silinmez.)`,
+      [
+        { text: 'İptal', style: 'cancel' },
+        {
+          text: 'Sil',
+          style: 'destructive',
+          onPress: async () => {
+            await deleteTemplate(tpl.id);
+            await loadTemplates();
+          },
+        },
+      ]
+    );
+  };
+
+  const handleAddItem = async (data: {
+    title: string;
+    time_slot: TimeSlot;
+    time_label: string | null;
+  }) => {
+    if (addItemForTplId === null) return;
+    await addTemplateItem({
+      template_id: addItemForTplId,
+      title: data.title,
+      time_slot: data.time_slot,
+      time_label: data.time_label,
+    });
+    setAddItemForTplId(null);
+    await loadTemplates();
+  };
+
+  const handleDeleteItem = async (itemId: number) => {
+    await deleteTemplateItem(itemId);
+    await loadTemplates();
+  };
+
+  return (
+    <SafeAreaView style={styles.safeArea} edges={['top']}>
+      {/* Header */}
+      <View style={styles.header}>
+        <View>
+          <Text style={styles.title}>Rutin Şablonları</Text>
+          <Text style={styles.subtitle}>
+            Tek dokunuşla gün tipini Bugün ekranına aktar
+          </Text>
+        </View>
+        <Pressable
+          onPress={() => setNewTplModal(true)}
+          style={({ pressed }) => [styles.newBtn, pressed && { opacity: 0.85 }]}>
+          <Ionicons name="add" size={18} color={Palette.white} />
+          <Text style={styles.newBtnText}>Yeni</Text>
+        </Pressable>
+      </View>
+
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}>
+        {templates.length === 0 ? (
+          <View style={styles.emptyBox}>
+            <Ionicons name="layers-outline" size={32} color={Palette.textMuted} />
+            <Text style={styles.emptyTitle}>Henüz şablon yok</Text>
+            <Text style={styles.emptySub}>
+              İŞKUR günü, ders günü veya hafta sonu için kendi şablonlarını oluşturabilirsin.
+            </Text>
+          </View>
+        ) : (
+          templates.map((tpl) => {
+            const isExpanded = expandedId === tpl.id;
+            return (
+              <View key={tpl.id} style={styles.card}>
+                {/* Accent Top Strip */}
+                <Pressable
+                  onPress={() => setExpandedId(isExpanded ? null : tpl.id)}
+                  style={styles.cardHeader}>
+                  <View style={[styles.colorBar, { backgroundColor: tpl.color }]} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.tplName}>{tpl.name}</Text>
+                    {tpl.description ? (
+                      <Text style={styles.tplDesc} numberOfLines={2}>
+                        {tpl.description}
+                      </Text>
+                    ) : null}
+                    <Text style={styles.tplCount}>{tpl.items.length} rutin görev</Text>
+                  </View>
+
+                  <Ionicons
+                    name={isExpanded ? 'chevron-up' : 'chevron-down'}
+                    size={20}
+                    color={Palette.textSecondary}
+                  />
+                </Pressable>
+
+                {/* Primary 1-Tap Transfer CTA */}
+                <View style={styles.cardActions}>
+                  <Pressable
+                    onPress={() => handleApplyToToday(tpl)}
+                    style={({ pressed }) => [
+                      styles.applyBtn,
+                      {
+                        backgroundColor: `${tpl.color}22`,
+                        borderColor: `${tpl.color}66`,
+                      },
+                      pressed && { opacity: 0.8 },
+                    ]}>
+                    <Ionicons name="flash-outline" size={16} color={tpl.color} />
+                    <Text style={[styles.applyBtnText, { color: tpl.color }]}>
+                      Bugüne Aktar
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    onPress={() => setAddItemForTplId(tpl.id)}
+                    style={styles.secondaryBtn}>
+                    <Ionicons name="add" size={16} color={Palette.text} />
+                    <Text style={styles.secondaryBtnText}>Madde Ekle</Text>
+                  </Pressable>
+
+                  <Pressable
+                    onPress={() => handleDeleteTemplate(tpl)}
+                    style={styles.deleteTplBtn}
+                    accessibilityLabel="Şablonu sil">
+                    <Ionicons name="trash-outline" size={16} color={Palette.textMuted} />
+                  </Pressable>
+                </View>
+
+                {/* Expanded Items List */}
+                {isExpanded && (
+                  <View style={styles.itemsList}>
+                    {tpl.items.length === 0 ? (
+                      <Text style={styles.noItemsText}>
+                        Bu şablonda henüz madde yok. Yukarıdan “Madde Ekle”ye dokun.
+                      </Text>
+                    ) : (
+                      tpl.items.map((item) => (
+                        <View key={item.id} style={styles.itemRow}>
+                          <View style={styles.itemSlotPill}>
+                            <Text style={styles.itemSlotText}>
+                              {TIME_SLOT_META[item.time_slot]?.label ?? 'Gün İçi'}
+                              {item.time_label ? ` ${item.time_label}` : ''}
+                            </Text>
+                          </View>
+                          <Text style={styles.itemTitle} numberOfLines={2}>
+                            {item.title}
+                          </Text>
+                          <Pressable
+                            onPress={() => handleDeleteItem(item.id)}
+                            hitSlop={8}
+                            style={styles.itemDelBtn}>
+                            <Ionicons
+                              name="close-circle-outline"
+                              size={18}
+                              color={Palette.textMuted}
+                            />
+                          </Pressable>
+                        </View>
+                      ))
+                    )}
+                  </View>
+                )}
+              </View>
+            );
+          })
+        )}
+      </ScrollView>
+
+      {toast && (
+        <View style={styles.toast}>
+          <Text style={styles.toastText}>{toast}</Text>
+        </View>
+      )}
+
+      {/* Create Template Modal */}
+      <Modal
+        visible={newTplModal}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setNewTplModal(false)}>
+        <KeyboardAvoidingView
+          style={styles.backdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <Pressable style={styles.dismissArea} onPress={() => setNewTplModal(false)} />
+          <View style={styles.sheet}>
+            <View style={styles.handle} />
+            <Text style={styles.sheetTitle}>Yeni Rutin Şablonu</Text>
+
+            <Text style={styles.label}>Şablon Adı</Text>
+            <TextInput
+              value={tplName}
+              onChangeText={setTplName}
+              placeholder="Örn: Sınav Haftası Günü"
+              placeholderTextColor={Palette.textMuted}
+              style={styles.input}
+              autoFocus
+              maxLength={45}
+            />
+
+            <Text style={styles.label}>Kısa Açıklama (İsteğe bağlı)</Text>
+            <TextInput
+              value={tplDesc}
+              onChangeText={setTplDesc}
+              placeholder="Hangi günler için kullanacaksın?"
+              placeholderTextColor={Palette.textMuted}
+              style={styles.input}
+              maxLength={90}
+            />
+
+            <Text style={styles.label}>Renk Vurgusu</Text>
+            <View style={styles.colorRow}>
+              {TAG_COLORS.map((c) => (
+                <Pressable
+                  key={c}
+                  onPress={() => setTplColor(c)}
+                  style={[
+                    styles.colorCircle,
+                    { backgroundColor: c },
+                    tplColor === c && styles.colorCircleSelected,
+                  ]}
+                />
+              ))}
+            </View>
+
+            <Pressable
+              onPress={handleCreateTemplate}
+              disabled={!tplName.trim()}
+              style={[styles.createBtn, !tplName.trim() && { opacity: 0.4 }]}>
+              <Text style={styles.createBtnText}>Şablonu Oluştur</Text>
+            </Pressable>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Add Template Item Modal */}
+      <AddTaskModal
+        visible={addItemForTplId !== null}
+        heading="Şablona Görev Ekle"
+        submitLabel="Şablona Kaydet"
+        onClose={() => setAddItemForTplId(null)}
+        onSubmit={handleAddItem}
+      />
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: Palette.bg,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: Spacing.lg,
+    paddingTop: Spacing.sm,
+    paddingBottom: Spacing.md,
+  },
+  title: {
+    color: Palette.text,
+    fontSize: 23,
+    fontWeight: '800',
+  },
+  subtitle: {
+    color: Palette.textSecondary,
+    fontSize: 12,
+    marginTop: 2,
+  },
+  newBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: Palette.indigo,
+    paddingHorizontal: 13,
+    paddingVertical: 9,
+    borderRadius: Radius.md,
+  },
+  newBtnText: {
+    color: Palette.white,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  scrollContent: {
+    paddingHorizontal: Spacing.lg,
+    paddingBottom: 40,
+    gap: 14,
+  },
+  emptyBox: {
+    backgroundColor: Palette.surface,
+    borderWidth: 1,
+    borderColor: Palette.border,
+    borderRadius: Radius.xl,
+    padding: Spacing.xxl,
+    alignItems: 'center',
+    gap: 8,
+  },
+  emptyTitle: {
+    color: Palette.text,
+    fontSize: 17,
+    fontWeight: '700',
+  },
+  emptySub: {
+    color: Palette.textSecondary,
+    fontSize: 13,
+    textAlign: 'center',
+  },
+  card: {
+    backgroundColor: Palette.surface,
+    borderRadius: Radius.xl,
+    borderWidth: 1,
+    borderColor: Palette.border,
+    padding: Spacing.lg,
+    gap: 12,
+  },
+  cardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  colorBar: {
+    width: 5,
+    alignSelf: 'stretch',
+    borderRadius: Radius.pill,
+  },
+  tplName: {
+    color: Palette.text,
+    fontSize: 17,
+    fontWeight: '700',
+  },
+  tplDesc: {
+    color: Palette.textSecondary,
+    fontSize: 12,
+    marginTop: 2,
+    lineHeight: 17,
+  },
+  tplCount: {
+    color: Palette.textMuted,
+    fontSize: 11,
+    fontWeight: '700',
+    marginTop: 4,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  cardActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  applyBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+  },
+  applyBtnText: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  secondaryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: Palette.surfaceElevated,
+    borderWidth: 1,
+    borderColor: Palette.border,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: Radius.md,
+  },
+  secondaryBtnText: {
+    color: Palette.text,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  deleteTplBtn: {
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: Radius.md,
+    backgroundColor: Palette.surfaceElevated,
+    borderWidth: 1,
+    borderColor: Palette.borderSubtle,
+  },
+  itemsList: {
+    borderTopWidth: 1,
+    borderTopColor: Palette.borderSubtle,
+    paddingTop: 10,
+    gap: 8,
+  },
+  noItemsText: {
+    color: Palette.textMuted,
+    fontSize: 12,
+    fontStyle: 'italic',
+  },
+  itemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: Palette.bg,
+    borderWidth: 1,
+    borderColor: Palette.borderSubtle,
+    borderRadius: Radius.md,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+  },
+  itemSlotPill: {
+    backgroundColor: Palette.surfaceElevated,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: Radius.sm,
+  },
+  itemSlotText: {
+    color: Palette.textSecondary,
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  itemTitle: {
+    flex: 1,
+    color: Palette.text,
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  itemDelBtn: {
+    padding: 2,
+  },
+  toast: {
+    position: 'absolute',
+    bottom: 24,
+    alignSelf: 'center',
+    backgroundColor: Palette.surfaceElevated,
+    borderWidth: 1,
+    borderColor: Palette.border,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: Radius.pill,
+  },
+  toastText: {
+    color: Palette.text,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  backdrop: {
+    flex: 1,
+    backgroundColor: Palette.overlay,
+    justifyContent: 'flex-end',
+  },
+  dismissArea: {
+    flex: 1,
+  },
+  sheet: {
+    backgroundColor: Palette.surface,
+    borderTopLeftRadius: Radius.xl,
+    borderTopRightRadius: Radius.xl,
+    borderTopWidth: 1,
+    borderColor: Palette.border,
+    paddingHorizontal: Spacing.xl,
+    paddingTop: 10,
+    paddingBottom: 28,
+  },
+  handle: {
+    width: 40,
+    height: 4,
+    borderRadius: Radius.pill,
+    backgroundColor: Palette.border,
+    alignSelf: 'center',
+    marginBottom: 14,
+  },
+  sheetTitle: {
+    color: Palette.text,
+    fontSize: 19,
+    fontWeight: '700',
+    marginBottom: 12,
+  },
+  label: {
+    color: Palette.textSecondary,
+    fontSize: 12,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+    marginTop: 8,
+    marginBottom: 6,
+  },
+  input: {
+    backgroundColor: Palette.bg,
+    borderWidth: 1,
+    borderColor: Palette.border,
+    borderRadius: Radius.md,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    color: Palette.text,
+    fontSize: 14,
+  },
+  colorRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 4,
+    marginBottom: 14,
+  },
+  colorCircle: {
+    width: 28,
+    height: 28,
+    borderRadius: Radius.pill,
+  },
+  colorCircleSelected: {
+    borderWidth: 3,
+    borderColor: Palette.white,
+  },
+  createBtn: {
+    backgroundColor: Palette.indigo,
+    paddingVertical: 14,
+    borderRadius: Radius.md,
+    alignItems: 'center',
+    marginTop: 4,
+  },
+  createBtnText: {
+    color: Palette.white,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+});
