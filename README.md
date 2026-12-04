@@ -1,56 +1,47 @@
-# Welcome to your Expo app 👋
+# GünDüzen
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+> **Yapmadıklarını gizleme, nedenini gör.**
 
-## Get started
+**GünDüzen**, sıradan bir yapılacaklar (To-Do) listesi yerine **hesap verebilirlik ve farkındalık** odaklı, tamamen çevrimdışı (offline-first) çalışan kişisel bir Android disiplin uygulamasıdır.
 
-1. Install dependencies
+## İndir (Android APK)
 
-   ```bash
-   npm install
-   ```
+En güncel `.apk` dosyasını doğrudan **Releases** sayfasından indirip Android telefonuna kurabilirsin:
 
-2. Start the app
+- Sağdaki **Releases** bölümüne (veya `/releases/latest` adresine) gir ve en güncel sürümdeki `GunDuzen-vX.X.X.apk` dosyasını indir.
+- Kurulum sırasında Android Play Store dışı kaynak uyarısı verirse **"Yine de yükle"** seçeneğiyle devam edebilirsin.
+- Tüm verilerin yalnızca kendi telefonunda (SQLite) saklanır; hesap gerekmez, reklam yoktur.
 
-   ```bash
-   npx expo start
-   ```
+## Temel Özellikler
 
-In the output, you'll find options to open the app in a
+- **Tek Dokunuşta Sebep Kaydı (10 Saniye Kuralı):** `Yapmadım` dediğinde açılan alt pencerede hazır sebep çiplerine tek dokunuşla nedenini kaydet, istersen kısa not ekle veya yeni sebep çipi oluştur.
+- **Ya Hep Ya Hiç Tuzağını Kıran Sistem:** `Yaptım`, `Kısmen Yaptım (%50)`, `Yapmadım` ve `Yarına Aktar (→)` seçenekleri. Aynı görevi 3. kez ertelersen uygulama seni durdurup sebebini sorgular.
+- **Gün Sonu Muhasebesi (Günü Mühürle):** Her akşam günün özetini, ruh halini ve tek cümlelik notunu kaydedip günü mühürle.
+- **Gün-Bazlı Akıllı Rutin Şablonları:** Kendi gün tiplerini oluştur, haftanın günlerine ata ve Bugün ekranından tek dokunuşla aktar.
+- **Karne & Ayna Analizi:**
+  - %70+ hedefe dayalı **Gerçekçi Seri (Streak)** takibi
+  - **30 Günlük Etkileşimli Isı Haritası (Heatmap)**
+  - En sık tekrar eden bahane/sebep dağılımı ve en çok aksayan zaman dilimleri
+  - Sık ertelenen görevlerin tespiti
+- **Bağlam Bazlı Hatırlatıcılar:** Sabah başlangıç, akşam geçiş saati ve gün kapanışı için özelleştirilebilir yerel bildirimler.
+- **JSON Yedekleme & Geri Yükleme:** Offline verilerini tek tuşla JSON olarak dışa aktar ve geri yükle.
 
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
+## Teknoloji Yığını
 
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
+- **React Native + Expo (SDK 58, TypeScript, Expo Router)**
+- **Veritabanı:** `expo-sqlite` (100% offline-first)
+- **Bildirimler & Etkileşim:** `expo-notifications`, `expo-haptics`
+- **Derleme:** Expo EAS Build
 
-## Get a fresh project
-
-When you're ready, run:
+## Yerel Geliştirme
 
 ```bash
-npm run reset-project
+npm install
+npx expo start
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+APK derlemek için:
 
-### Other setup steps
-
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
-
-## Learn more
-
-To learn more about developing your project with Expo, look at the following resources:
-
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
-
-## Join the community
-
-Join our community of developers creating universal apps.
-
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+```bash
+npx eas-cli build -p android --profile preview
+```

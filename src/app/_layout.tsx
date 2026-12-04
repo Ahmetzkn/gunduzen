@@ -6,21 +6,28 @@ import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Platform, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { OnboardingModal } from '@/components/OnboardingModal';
 import { Palette } from '@/constants/theme';
 import { getDatabase } from '@/db/database';
+import { completeOnboarding, isOnboardingDone } from '@/db/repository';
 import { syncScheduledReminders } from '@/services/notifications';
+import { OnboardingProfile } from '@/types/models';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
 export default function RootLayout() {
   const [ready, setReady] = useState(false);
+  const [showOnboarding, setShowOnboarding] = useState(false);
 
   useEffect(() => {
     let mounted = true;
     (async () => {
       try {
         await getDatabase();
-        // Best-effort reminder sync (non-blocking if permissions denied)
+        const done = await isOnboardingDone();
+        if (mounted) {
+          setShowOnboarding(!done);
+        }
         syncScheduledReminders().catch(() => {});
       } finally {
         if (mounted) {
@@ -33,6 +40,21 @@ export default function RootLayout() {
       mounted = false;
     };
   }, []);
+
+  const handleFinishOnboarding = async (cfg: {
+    profile: OnboardingProfile;
+    closeHour: number;
+    closeMinute: number;
+  }) => {
+    await completeOnboarding({
+      profile: cfg.profile,
+      closeHour: cfg.closeHour,
+      closeMinute: cfg.closeMinute,
+      replaceTemplates: true,
+    });
+    syncScheduledReminders().catch(() => {});
+    setShowOnboarding(false);
+  };
 
   if (!ready) {
     return (
@@ -120,6 +142,11 @@ export default function RootLayout() {
           }}
         />
       </Tabs>
+
+      <OnboardingModal
+        visible={showOnboarding}
+        onComplete={handleFinishOnboarding}
+      />
     </SafeAreaProvider>
   );
 }

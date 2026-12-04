@@ -25,9 +25,10 @@ import {
   deleteTemplate,
   deleteTemplateItem,
   getTemplatesWithItems,
+  updateTemplateWeekdays,
 } from '@/db/repository';
 import { TemplateWithItems, TimeSlot } from '@/types/models';
-import { getTodayStr, TIME_SLOT_META } from '@/utils/date';
+import { getTodayStr, TIME_SLOT_META, WEEKDAY_PILLS } from '@/utils/date';
 
 export default function TemplatesScreen() {
   const router = useRouter();
@@ -40,6 +41,7 @@ export default function TemplatesScreen() {
   const [tplName, setTplName] = useState('');
   const [tplDesc, setTplDesc] = useState('');
   const [tplColor, setTplColor] = useState(TAG_COLORS[0]);
+  const [tplWeekdays, setTplWeekdays] = useState<number[]>([1, 2, 3, 4, 5]);
 
   // Add Item to Template Modal
   const [addItemForTplId, setAddItemForTplId] = useState<number | null>(null);
@@ -62,6 +64,22 @@ export default function TemplatesScreen() {
       loadTemplates();
     }, [loadTemplates])
   );
+
+  const handleToggleTemplateDay = async (tpl: TemplateWithItems, day: number) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    const exists = tpl.weekdays.includes(day);
+    const nextDays = exists
+      ? tpl.weekdays.filter((d) => d !== day)
+      : [...tpl.weekdays, day];
+    await updateTemplateWeekdays(tpl.id, nextDays);
+    await loadTemplates();
+  };
+
+  const toggleNewTplDay = (day: number) => {
+    setTplWeekdays((prev) =>
+      prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day]
+    );
+  };
 
   const handleApplyToToday = async (tpl: TemplateWithItems) => {
     const today = getTodayStr();
@@ -93,10 +111,12 @@ export default function TemplatesScreen() {
       name,
       description: tplDesc.trim() || null,
       color: tplColor,
+      weekdays: tplWeekdays,
     });
     setNewTplModal(false);
     setTplName('');
     setTplDesc('');
+    setTplWeekdays([1, 2, 3, 4, 5]);
     await loadTemplates();
     setExpandedId(newId);
     showToast(`"${name}" şablonu oluşturuldu`);
@@ -148,7 +168,7 @@ export default function TemplatesScreen() {
         <View>
           <Text style={styles.title}>Rutin Şablonları</Text>
           <Text style={styles.subtitle}>
-            Tek dokunuşla gün tipini Bugün ekranına aktar
+            Gün ata → Bugün ekranında otomatik önerilsin
           </Text>
         </View>
         <Pressable
@@ -167,7 +187,7 @@ export default function TemplatesScreen() {
             <Ionicons name="layers-outline" size={32} color={Palette.textMuted} />
             <Text style={styles.emptyTitle}>Henüz şablon yok</Text>
             <Text style={styles.emptySub}>
-              İŞKUR günü, ders günü veya hafta sonu için kendi şablonlarını oluşturabilirsin.
+              Hafta içi, ders günü veya hafta sonu için kendi şablonlarını oluşturabilirsin.
             </Text>
           </View>
         ) : (
@@ -175,7 +195,6 @@ export default function TemplatesScreen() {
             const isExpanded = expandedId === tpl.id;
             return (
               <View key={tpl.id} style={styles.card}>
-                {/* Accent Top Strip */}
                 <Pressable
                   onPress={() => setExpandedId(isExpanded ? null : tpl.id)}
                   style={styles.cardHeader}>
@@ -196,6 +215,36 @@ export default function TemplatesScreen() {
                     color={Palette.textSecondary}
                   />
                 </Pressable>
+
+                {/* Assigned Weekdays Selector */}
+                <View style={styles.weekdaySection}>
+                  <Text style={styles.weekdayLabel}>ÖNERİLECEĞİ GÜNLER</Text>
+                  <View style={styles.weekdayRow}>
+                    {WEEKDAY_PILLS.map((wp) => {
+                      const active = tpl.weekdays.includes(wp.day);
+                      return (
+                        <Pressable
+                          key={wp.day}
+                          onPress={() => handleToggleTemplateDay(tpl, wp.day)}
+                          style={[
+                            styles.dayPill,
+                            active && {
+                              backgroundColor: `${tpl.color}28`,
+                              borderColor: tpl.color,
+                            },
+                          ]}>
+                          <Text
+                            style={[
+                              styles.dayPillText,
+                              active && { color: Palette.text, fontWeight: '800' },
+                            ]}>
+                            {wp.short}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
 
                 {/* Primary 1-Tap Transfer CTA */}
                 <View style={styles.cardActions}>
@@ -310,6 +359,33 @@ export default function TemplatesScreen() {
               style={styles.input}
               maxLength={90}
             />
+
+            <Text style={styles.label}>Hangi Günlerde Önerilsin?</Text>
+            <View style={styles.weekdayRow}>
+              {WEEKDAY_PILLS.map((wp) => {
+                const active = tplWeekdays.includes(wp.day);
+                return (
+                  <Pressable
+                    key={wp.day}
+                    onPress={() => toggleNewTplDay(wp.day)}
+                    style={[
+                      styles.dayPill,
+                      active && {
+                        backgroundColor: `${tplColor}28`,
+                        borderColor: tplColor,
+                      },
+                    ]}>
+                    <Text
+                      style={[
+                        styles.dayPillText,
+                        active && { color: Palette.text, fontWeight: '800' },
+                      ]}>
+                      {wp.short}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
 
             <Text style={styles.label}>Renk Vurgusu</Text>
             <View style={styles.colorRow}>
@@ -445,6 +521,34 @@ const styles = StyleSheet.create({
     marginTop: 4,
     textTransform: 'uppercase',
     letterSpacing: 0.5,
+  },
+  weekdaySection: {
+    gap: 6,
+  },
+  weekdayLabel: {
+    color: Palette.textMuted,
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.7,
+  },
+  weekdayRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 5,
+  },
+  dayPill: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 7,
+    borderRadius: Radius.sm,
+    backgroundColor: Palette.bg,
+    borderWidth: 1,
+    borderColor: Palette.borderSubtle,
+  },
+  dayPillText: {
+    color: Palette.textMuted,
+    fontSize: 11,
+    fontWeight: '600',
   },
   cardActions: {
     flexDirection: 'row',
@@ -587,7 +691,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     textTransform: 'uppercase',
     letterSpacing: 0.6,
-    marginTop: 8,
+    marginTop: 10,
     marginBottom: 6,
   },
   input: {

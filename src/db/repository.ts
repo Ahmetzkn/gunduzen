@@ -1,10 +1,12 @@
-import { getDatabase } from '@/db/database';
+import { getDatabase, seedTemplatesForProfile } from '@/db/database';
 import {
   AnalyticsSummary,
+  BackupPayload,
   DailyLog,
   DailyTrendPoint,
   DayMood,
   DayScoreSummary,
+  OnboardingProfile,
   PostponedTaskStat,
   ReasonStat,
   ReasonTag,
@@ -20,11 +22,37 @@ import {
   getDateRangeEndingAt,
   getShortWeekday,
   getTodayStr,
+  getWeekdayIndex,
   TIME_SLOT_LIST,
   TIME_SLOT_META,
 } from '@/utils/date';
 
 const STREAK_TARGET_PERCENT = 70;
+
+interface RawTemplateRow {
+  id: number;
+  name: string;
+  description: string | null;
+  color: string;
+  icon: string;
+  weekdays: string | null;
+  created_at: string;
+}
+
+function parseWeekdaysCsv(csv: string | null | undefined): number[] {
+  if (!csv) return [];
+  return csv
+    .split(',')
+    .map((s) => Number(s.trim()))
+    .filter((n) => Number.isInteger(n) && n >= 0 && n <= 6);
+}
+
+function serializeWeekdaysCsv(days: number[]): string {
+  const unique = Array.from(
+    new Set(days.filter((n) => Number.isInteger(n) && n >= 0 && n <= 6))
+  );
+  return unique.join(',');
+}
 
 export function computeDayScore(tasks: Task[]): DayScoreSummary {
   let completed = 0;
@@ -41,8 +69,6 @@ export function computeDayScore(tasks: Task[]): DayScoreSummary {
     else pending++;
   }
 
-  // Active denominator excludes postponed items so shifting a task doesn't fake failure,
-  // unless every single task was postponed.
   const activeTotal = completed + partial + failed + pending;
   const weightedCompleted = completed + partial * 0.5;
   const rate = activeTotal > 0 ? Math.round((weightedCompleted / activeTotal) * 100) : 0;
@@ -58,6 +84,44 @@ export function computeDayScore(tasks: Task[]): DayScoreSummary {
   };
 }
 
+// ---------------- ONBOARDING ----------------
+
+export async function isOnboardingDone(): Promise<boolean> {
+  const db = await getDatabase();
+  const row = await db.getFirstAsync<{ value: string }>(
+    `SELECT value FROM app_meta WHERE key = 'onboarding_done'`
+  );
+  return row?.value === '1';
+}
+
+export async function completeOnboarding(input: {
+  profile: OnboardingProfile;
+  closeHour: number;
+  closeMinute: number;
+  replaceTemplates: boolean;
+}): Promise<void> {
+  const db = await getDatabase();
+
+  if (input.replaceTemplates) {
+    await seedTemplatesForProfile(db, input.profile, true);
+  }
+
+  // Update the evening closing reminder to the chosen time
+  const eveningRem = await db.getFirstAsync<ReminderSetting>(
+    `SELECT * FROM reminders WHERE title LIKE '%Kapat%' ORDER BY id ASC LIMIT 1`
+  );
+  if (eveningRem) {
+    await db.runAsync(
+      `UPDATE reminders SET hour = ?, minute = ?, enabled = 1 WHERE id = ?`,
+      [input.closeHour, input.closeMinute, eveningRem.id]
+    );
+  }
+
+  await db.runAsync(
+    `INSERT OR REPLACE INTO app_meta (key, value) VALUES ('onboarding_done', '1')`
+  );
+}
+
 // ---------------- TASKS ----------------
 
 export async function getTasksForDate(date: string): Promise<Task[]> {
@@ -67,7 +131,6 @@ export async function getTasksForDate(date: string): Promise<Task[]> {
     [date]
   );
 
-  // Sort gracefully by time slot order then sort_order/id
   return rows.sort((a, b) => {
     const slotDiff =
       (TIME_SLOT_META[a.time_slot]?.order ?? 99) -
@@ -207,7 +270,6 @@ export async function postponeTaskToTomorrow(
     [now, id]
   );
 
-  // Avoid duplicate on tomorrow if user taps twice
   const existing = await db.getFirstAsync<Task>(
     `SELECT * FROM tasks WHERE date = ? AND LOWER(title) = LOWER(?) AND status = 'pending'`,
     [nextDate, task.title]
@@ -292,7 +354,7 @@ export async function reopenDay(date: string): Promise<void> {
 
 export async function getTemplatesWithItems(): Promise<TemplateWithItems[]> {
   const db = await getDatabase();
-  const templates = await db.getAllAsync<TemplateWithItems>(
+  const rawTemplates = await db.getAllAsync<RawTemplateRow>(
     `SELECT * FROM templates ORDER BY id ASC`
   );
   const items = await db.getAllAsync<TemplateItem>(
@@ -306,8 +368,14 @@ export async function getTemplatesWithItems(): Promise<TemplateWithItems[]> {
     itemsByTpl.set(item.template_id, list);
   }
 
-  return templates.map((t) => ({
-    ...t,
+  return rawTemplates.map((t) => ({
+    id: t.id,
+    name: t.name,
+    description: t.description,
+    color: t.color,
+    icon: t.icon,
+    weekdays: parseWeekdaysCsv(t.weekdays),
+    created_at: t.created_at,
     items: (itemsByTpl.get(t.id) ?? []).sort((a, b) => {
       const slotDiff =
         (TIME_SLOT_META[a.time_slot]?.order ?? 99) -
@@ -318,25 +386,56 @@ export async function getTemplatesWithItems(): Promise<TemplateWithItems[]> {
   }));
 }
 
+export async function getSuggestedTemplatesForDate(
+  date: string,
+  allTemplates?: TemplateWithItems[],
+  existingTasks?: Task[]
+): Promise<TemplateWithItems[]> {
+  const weekday = getWeekdayIndex(date);
+  const templates = allTemplates ?? (await getTemplatesWithItems());
+  const tasks = existingTasks ?? (await getTasksForDate(date));
+  const existingTitles = new Set(tasks.map((t) => t.title.trim().toLowerCase()));
+
+  return templates.filter((tpl) => {
+    if (!tpl.weekdays.includes(weekday) || tpl.items.length === 0) return false;
+    // Suggest if at least one item from this template is not yet in the day's list
+    return tpl.items.some((item) => !existingTitles.has(item.title.trim().toLowerCase()));
+  });
+}
+
 export async function createTemplate(input: {
   name: string;
   description?: string | null;
   color?: string;
   icon?: string;
+  weekdays?: number[];
 }): Promise<number> {
   const db = await getDatabase();
   const now = new Date().toISOString();
   const res = await db.runAsync(
-    `INSERT INTO templates (name, description, color, icon, created_at) VALUES (?, ?, ?, ?, ?)`,
+    `INSERT INTO templates (name, description, color, icon, weekdays, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
     [
       input.name.trim(),
       input.description?.trim() || null,
       input.color ?? '#6366F1',
       input.icon ?? 'layers-outline',
+      serializeWeekdaysCsv(input.weekdays ?? []),
       now,
     ]
   );
   return res.lastInsertRowId;
+}
+
+export async function updateTemplateWeekdays(
+  templateId: number,
+  weekdays: number[]
+): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync(`UPDATE templates SET weekdays = ? WHERE id = ?`, [
+    serializeWeekdaysCsv(weekdays),
+    templateId,
+  ]);
 }
 
 export async function deleteTemplate(id: number): Promise<void> {
@@ -443,7 +542,9 @@ export async function getReminders(): Promise<ReminderSetting[]> {
 
 export async function updateReminder(
   id: number,
-  updates: Partial<Pick<ReminderSetting, 'title' | 'body' | 'hour' | 'minute' | 'enabled' | 'notification_id'>>
+  updates: Partial<
+    Pick<ReminderSetting, 'title' | 'body' | 'hour' | 'minute' | 'enabled' | 'notification_id'>
+  >
 ): Promise<void> {
   const db = await getDatabase();
   const current = await db.getFirstAsync<ReminderSetting>(
@@ -490,13 +591,179 @@ export async function deleteReminder(id: number): Promise<void> {
   await db.runAsync(`DELETE FROM reminders WHERE id = ?`, [id]);
 }
 
+// ---------------- JSON BACKUP & RESTORE ----------------
+
+export async function exportBackupJson(): Promise<string> {
+  const db = await getDatabase();
+  const [tasks, templates, templateItems, dailyLogs, reasonTags, reminders] =
+    await Promise.all([
+      db.getAllAsync<Task>(`SELECT * FROM tasks ORDER BY id ASC`),
+      db.getAllAsync<RawTemplateRow>(`SELECT * FROM templates ORDER BY id ASC`),
+      db.getAllAsync<TemplateItem>(`SELECT * FROM template_items ORDER BY id ASC`),
+      db.getAllAsync<DailyLog>(`SELECT * FROM daily_logs ORDER BY date ASC`),
+      db.getAllAsync<ReasonTag>(`SELECT * FROM reason_tags ORDER BY id ASC`),
+      db.getAllAsync<ReminderSetting>(`SELECT * FROM reminders ORDER BY id ASC`),
+    ]);
+
+  const payload: BackupPayload = {
+    app: 'gunduzen',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    tasks,
+    templates: templates.map((t) => ({
+      ...t,
+      weekdays: t.weekdays ?? '',
+    })),
+    template_items: templateItems,
+    daily_logs: dailyLogs,
+    reason_tags: reasonTags,
+    reminders,
+  };
+
+  return JSON.stringify(payload, null, 2);
+}
+
+export async function importBackupJson(
+  rawJson: string
+): Promise<{ tasks: number; templates: number; logs: number }> {
+  let parsed: Partial<BackupPayload>;
+  try {
+    parsed = JSON.parse(rawJson.trim()) as Partial<BackupPayload>;
+  } catch {
+    throw new Error('Geçersiz JSON formatı. Yedek metninin tamamını yapıştırdığından emin ol.');
+  }
+
+  if (parsed.app !== 'gunduzen' || !Array.isArray(parsed.tasks)) {
+    throw new Error('Bu metin geçerli bir GünDüzen yedeği değil.');
+  }
+
+  const db = await getDatabase();
+
+  const tasks = parsed.tasks ?? [];
+  const templates = Array.isArray(parsed.templates) ? parsed.templates : [];
+  const templateItems = Array.isArray(parsed.template_items) ? parsed.template_items : [];
+  const dailyLogs = Array.isArray(parsed.daily_logs) ? parsed.daily_logs : [];
+  const reasonTags = Array.isArray(parsed.reason_tags) ? parsed.reason_tags : [];
+  const reminders = Array.isArray(parsed.reminders) ? parsed.reminders : [];
+
+  await db.withTransactionAsync(async () => {
+    await db.runAsync(`DELETE FROM template_items`);
+    await db.runAsync(`DELETE FROM templates`);
+    await db.runAsync(`DELETE FROM tasks`);
+    await db.runAsync(`DELETE FROM daily_logs`);
+    if (reasonTags.length > 0) {
+      await db.runAsync(`DELETE FROM reason_tags`);
+    }
+    if (reminders.length > 0) {
+      await db.runAsync(`DELETE FROM reminders`);
+    }
+
+    for (const tpl of templates) {
+      await db.runAsync(
+        `INSERT INTO templates (id, name, description, color, icon, weekdays, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          tpl.id,
+          tpl.name,
+          tpl.description ?? null,
+          tpl.color ?? '#6366F1',
+          tpl.icon ?? 'layers-outline',
+          tpl.weekdays ?? '',
+          tpl.created_at ?? new Date().toISOString(),
+        ]
+      );
+    }
+
+    for (const item of templateItems) {
+      await db.runAsync(
+        `INSERT INTO template_items (id, template_id, title, time_slot, time_label, sort_order)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [
+          item.id,
+          item.template_id,
+          item.title,
+          item.time_slot ?? 'esnek',
+          item.time_label ?? null,
+          item.sort_order ?? 0,
+        ]
+      );
+    }
+
+    for (const t of tasks) {
+      await db.runAsync(
+        `INSERT INTO tasks
+          (id, title, date, time_slot, time_label, status, fail_reason_tag, fail_reason_note, postpone_count, template_id, sort_order, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          t.id,
+          t.title,
+          t.date,
+          t.time_slot ?? 'esnek',
+          t.time_label ?? null,
+          t.status ?? 'pending',
+          t.fail_reason_tag ?? null,
+          t.fail_reason_note ?? null,
+          t.postpone_count ?? 0,
+          t.template_id ?? null,
+          t.sort_order ?? 0,
+          t.created_at ?? new Date().toISOString(),
+          t.updated_at ?? new Date().toISOString(),
+        ]
+      );
+    }
+
+    for (const log of dailyLogs) {
+      await db.runAsync(
+        `INSERT INTO daily_logs
+          (date, mood, summary_note, completion_rate, completed_count, partial_count, failed_count, total_count, is_closed, closed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          log.date,
+          log.mood ?? 'verimli',
+          log.summary_note ?? null,
+          log.completion_rate ?? 0,
+          log.completed_count ?? 0,
+          log.partial_count ?? 0,
+          log.failed_count ?? 0,
+          log.total_count ?? 0,
+          log.is_closed ?? 1,
+          log.closed_at ?? null,
+        ]
+      );
+    }
+
+    for (const tag of reasonTags) {
+      await db.runAsync(
+        `INSERT OR IGNORE INTO reason_tags (label, color, is_default) VALUES (?, ?, ?)`,
+        [tag.label, tag.color ?? '#EF4444', tag.is_default ?? 0]
+      );
+    }
+
+    for (const rem of reminders) {
+      await db.runAsync(
+        `INSERT INTO reminders (title, body, hour, minute, enabled, notification_id)
+         VALUES (?, ?, ?, ?, ?, NULL)`,
+        [rem.title, rem.body, rem.hour, rem.minute, rem.enabled ?? 1]
+      );
+    }
+
+    await db.runAsync(
+      `INSERT OR REPLACE INTO app_meta (key, value) VALUES ('onboarding_done', '1')`
+    );
+  });
+
+  return {
+    tasks: tasks.length,
+    templates: templates.length,
+    logs: dailyLogs.length,
+  };
+}
+
 // ---------------- STREAK & ANALYTICS ----------------
 
 export async function getCurrentStreak(): Promise<{ current: number; best: number }> {
   const db = await getDatabase();
-  const allTasks = await db.getAllAsync<Task>(
-    `SELECT * FROM tasks ORDER BY date ASC`
-  );
+  const allTasks = await db.getAllAsync<Task>(`SELECT * FROM tasks ORDER BY date ASC`);
 
   if (allTasks.length === 0) {
     return { current: 0, best: 0 };
@@ -518,7 +785,6 @@ export async function getCurrentStreak(): Promise<{ current: number; best: numbe
     }
   }
 
-  // Best streak across all recorded dates
   const sortedDates = Array.from(qualifyingDates).sort();
   let best = 0;
   let run = 0;
@@ -533,7 +799,6 @@ export async function getCurrentStreak(): Promise<{ current: number; best: numbe
     if (run > best) best = run;
   }
 
-  // Current streak: counts back from today (or yesterday if today isn't finished yet)
   const today = getTodayStr();
   let cursor = qualifyingDates.has(today) ? today : addDays(today, -1);
   let current = 0;
@@ -548,17 +813,19 @@ export async function getCurrentStreak(): Promise<{ current: number; best: numbe
 export async function getAnalytics(periodDays: 7 | 30): Promise<AnalyticsSummary> {
   const db = await getDatabase();
   const today = getTodayStr();
-  const dateRange = getDateRangeEndingAt(today, periodDays);
+  const range30 = getDateRangeEndingAt(today, 30);
+  const start30 = range30[0];
+  const dateRange = periodDays === 30 ? range30 : range30.slice(-7);
   const startDate = dateRange[0];
 
-  const [tasks, logs, tags, streak] = await Promise.all([
+  const [tasks30, logs30, tags, streak] = await Promise.all([
     db.getAllAsync<Task>(
       `SELECT * FROM tasks WHERE date >= ? AND date <= ? ORDER BY date ASC`,
-      [startDate, today]
+      [start30, today]
     ),
     db.getAllAsync<DailyLog>(
       `SELECT * FROM daily_logs WHERE date >= ? AND date <= ? AND is_closed = 1 ORDER BY date DESC`,
-      [startDate, today]
+      [start30, today]
     ),
     getReasonTags(),
     getCurrentStreak(),
@@ -569,16 +836,17 @@ export async function getAnalytics(periodDays: 7 | 30): Promise<AnalyticsSummary
     tagColorMap.set(tag.label, tag.color);
   }
 
-  const closedSet = new Set(logs.map((l) => l.date));
-  const tasksByDate = new Map<string, Task[]>();
-  for (const t of tasks) {
-    const arr = tasksByDate.get(t.date) ?? [];
+  const closedSet30 = new Set(logs30.map((l) => l.date));
+  const tasksByDate30 = new Map<string, Task[]>();
+  for (const t of tasks30) {
+    const arr = tasksByDate30.get(t.date) ?? [];
     arr.push(t);
-    tasksByDate.set(t.date, arr);
+    tasksByDate30.set(t.date, arr);
   }
 
-  const dailyTrend: DailyTrendPoint[] = dateRange.map((d) => {
-    const dayTasks = tasksByDate.get(d) ?? [];
+  // Always build 30-day heatmap
+  const heatmap30: DailyTrendPoint[] = range30.map((d) => {
+    const dayTasks = tasksByDate30.get(d) ?? [];
     const score = computeDayScore(dayTasks);
     const active = score.completed + score.partial + score.failed + score.pending;
     return {
@@ -586,14 +854,19 @@ export async function getAnalytics(periodDays: 7 | 30): Promise<AnalyticsSummary
       shortLabel: getShortWeekday(d),
       rate: score.rate,
       total: active,
-      isClosed: closedSet.has(d),
+      isClosed: closedSet30.has(d),
       hitTarget: active > 0 && score.rate >= STREAK_TARGET_PERCENT,
     };
   });
 
+  const heatmapHitDays = heatmap30.filter((p) => p.hitTarget).length;
+  const dailyTrend = periodDays === 30 ? heatmap30 : heatmap30.slice(-7);
+
+  // Filter tasks & logs to selected period
+  const tasks = tasks30.filter((t) => t.date >= startDate);
+  const logs = logs30.filter((l) => l.date >= startDate);
   const overall = computeDayScore(tasks);
 
-  // Reason breakdown
   const reasonCountMap = new Map<string, number>();
   for (const t of tasks) {
     if (t.status === 'failed') {
@@ -612,7 +885,6 @@ export async function getAnalytics(periodDays: 7 | 30): Promise<AnalyticsSummary
     }))
     .sort((a, b) => b.count - a.count);
 
-  // Time-slot failures
   const slotMap = new Map<TimeSlot, { failed: number; total: number }>();
   for (const slot of TIME_SLOT_LIST) {
     slotMap.set(slot, { failed: 0, total: 0 });
@@ -640,7 +912,6 @@ export async function getAnalytics(periodDays: 7 | 30): Promise<AnalyticsSummary
     .filter((s) => s.failedCount > 0)
     .sort((a, b) => b.failedCount - a.failedCount);
 
-  // Chronic postponed tasks (>= 2)
   const postponedMap = new Map<string, PostponedTaskStat>();
   for (const t of tasks) {
     if (t.postpone_count >= 2) {
@@ -659,7 +930,6 @@ export async function getAnalytics(periodDays: 7 | 30): Promise<AnalyticsSummary
     (a, b) => b.maxPostponeCount - a.maxPostponeCount
   );
 
-  // Build honest, empathetic Turkish mirror message
   const mirrorMessage = buildMirrorMessage({
     periodDays,
     overall,
@@ -680,6 +950,8 @@ export async function getAnalytics(periodDays: 7 | 30): Promise<AnalyticsSummary
     currentStreak: streak.current,
     bestStreak: streak.best,
     dailyTrend,
+    heatmap30,
+    heatmapHitDays,
     reasonBreakdown,
     timeSlotFailures,
     chronicPostponed,

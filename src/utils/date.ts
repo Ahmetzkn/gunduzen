@@ -27,6 +27,17 @@ const TURKISH_WEEKDAYS = [
 
 const TURKISH_WEEKDAYS_SHORT = ['Paz', 'Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt'];
 
+/** Ordered Monday -> Sunday for UI weekday pills */
+export const WEEKDAY_PILLS: Array<{ day: number; short: string; full: string }> = [
+  { day: 1, short: 'Pzt', full: 'Pazartesi' },
+  { day: 2, short: 'Sal', full: 'Salı' },
+  { day: 3, short: 'Çar', full: 'Çarşamba' },
+  { day: 4, short: 'Per', full: 'Perşembe' },
+  { day: 5, short: 'Cum', full: 'Cuma' },
+  { day: 6, short: 'Cmt', full: 'Cumartesi' },
+  { day: 0, short: 'Paz', full: 'Pazar' },
+];
+
 export function toDateStr(date: Date): string {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, '0');
@@ -47,6 +58,14 @@ export function addDays(dateStr: string, offset: number): string {
   const d = parseDateStr(dateStr);
   d.setDate(d.getDate() + offset);
   return toDateStr(d);
+}
+
+export function getWeekdayIndex(dateStr: string): number {
+  return parseDateStr(dateStr).getDay();
+}
+
+export function getFullWeekday(dateStr: string): string {
+  return TURKISH_WEEKDAYS[parseDateStr(dateStr).getDay()];
 }
 
 export function formatTurkishDate(dateStr: string): string {

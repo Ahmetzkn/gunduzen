@@ -28,6 +28,7 @@ import {
   getCurrentStreak,
   getDailyLog,
   getReasonTags,
+  getSuggestedTemplatesForDate,
   getTasksForDate,
   getTemplatesWithItems,
   markTaskCompleted,
@@ -49,6 +50,7 @@ import {
 import {
   addDays,
   formatTurkishDate,
+  getFullWeekday,
   getRelativeDateLabel,
   getTodayStr,
 } from '@/utils/date';
@@ -59,6 +61,7 @@ export default function TodayScreen() {
   const [dailyLog, setDailyLog] = useState<DailyLog | null>(null);
   const [reasonTags, setReasonTags] = useState<ReasonTag[]>([]);
   const [templates, setTemplates] = useState<TemplateWithItems[]>([]);
+  const [suggestedTemplates, setSuggestedTemplates] = useState<TemplateWithItems[]>([]);
   const [streak, setStreak] = useState<{ current: number; best: number }>({
     current: 0,
     best: 0,
@@ -91,10 +94,12 @@ export default function TodayScreen() {
       getTemplatesWithItems(),
       getCurrentStreak(),
     ]);
+    const suggested = await getSuggestedTemplatesForDate(date, tpls, taskList);
     setTasks(taskList);
     setDailyLog(log);
     setReasonTags(tags);
     setTemplates(tpls);
+    setSuggestedTemplates(suggested);
     setStreak(st);
   }, []);
 
@@ -123,8 +128,6 @@ export default function TodayScreen() {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     }
   };
-
-  // --- Task Handlers ---
 
   const handleAddOrEditTask = async (data: {
     title: string;
@@ -202,7 +205,6 @@ export default function TodayScreen() {
   const handlePostpone = (task: Task) => {
     const nextCount = task.postpone_count + 1;
     if (nextCount >= 3) {
-      // Accountability confrontation when postponing 3rd+ time
       triggerHaptic('warning');
       Alert.alert(
         `Bu görevi ${nextCount}. kez erteliyorsun`,
@@ -394,14 +396,12 @@ export default function TodayScreen() {
             )}
           </View>
 
-          {/* Progress Bar with 70% Marker */}
           <View style={styles.progressTrack}>
             <View style={[styles.progressFillEmerald, { width: `${completedPercent}%` }]} />
             <View style={[styles.progressFillAmber, { width: `${partialPercent}%` }]} />
             <View style={styles.targetLine} />
           </View>
 
-          {/* Mini Breakdown */}
           <View style={styles.miniStatsRow}>
             <Text style={styles.miniStat}>
               <Text style={{ color: Palette.emerald, fontWeight: '700' }}>
@@ -432,6 +432,46 @@ export default function TodayScreen() {
             </Text>
           </View>
         </View>
+
+        {/* Smart Weekday Template Suggestion Banner */}
+        {!isDayClosed && suggestedTemplates.length > 0 && (
+          <View style={styles.suggestCard}>
+            <View style={styles.suggestTop}>
+              <Ionicons name="sparkles" size={15} color={Palette.emerald} />
+              <Text style={styles.suggestKicker}>
+                {getFullWeekday(selectedDate).toUpperCase()} İÇİN ÖNERİLEN RUTİN
+              </Text>
+            </View>
+            {suggestedTemplates.map((tpl) => (
+              <Pressable
+                key={tpl.id}
+                onPress={() => handleApplyTemplate(tpl)}
+                style={({ pressed }) => [
+                  styles.suggestRow,
+                  { borderColor: `${tpl.color}55` },
+                  pressed && { opacity: 0.8 },
+                ]}>
+                <View style={[styles.tplColorDot, { backgroundColor: tpl.color }]} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.suggestName}>{tpl.name}</Text>
+                  <Text style={styles.suggestCount}>
+                    {tpl.items.length} görev · Tek dokunuşla yükle
+                  </Text>
+                </View>
+                <View
+                  style={[
+                    styles.suggestBtn,
+                    { backgroundColor: `${tpl.color}28` },
+                  ]}>
+                  <Text style={[styles.suggestBtnText, { color: tpl.color }]}>
+                    Yükle
+                  </Text>
+                  <Ionicons name="flash" size={13} color={tpl.color} />
+                </View>
+              </Pressable>
+            ))}
+          </View>
+        )}
 
         {/* Sealed Day Reflection Banner */}
         {isDayClosed && dailyLog && moodMeta && (
@@ -465,7 +505,7 @@ export default function TodayScreen() {
 
             {templates.length > 0 && !isDayClosed && (
               <View style={styles.quickTplWrap}>
-                <Text style={styles.quickTplLabel}>HIZLI ŞABLON AKTAR</Text>
+                <Text style={styles.quickTplLabel}>TÜM ŞABLONLAR</Text>
                 {templates.map((tpl) => (
                   <Pressable
                     key={tpl.id}
@@ -522,7 +562,6 @@ export default function TodayScreen() {
               />
             ))}
 
-            {/* Bottom Close Day Prompt Card */}
             {!isDayClosed && (
               <Pressable
                 onPress={() => setCloseDayVisible(true)}
@@ -548,14 +587,12 @@ export default function TodayScreen() {
         )}
       </ScrollView>
 
-      {/* Toast Feedback */}
       {toast && (
         <View style={styles.toast}>
           <Text style={styles.toastText}>{toast}</Text>
         </View>
       )}
 
-      {/* Floating Add Button */}
       {!isDayClosed && (
         <Pressable
           onPress={() => {
@@ -568,7 +605,6 @@ export default function TodayScreen() {
         </Pressable>
       )}
 
-      {/* Modals */}
       <AddTaskModal
         visible={addModalVisible}
         heading={editingTask ? 'Görevi Düzenle' : 'Yeni Görev Ekle'}
@@ -801,6 +837,58 @@ const styles = StyleSheet.create({
   },
   miniDot: {
     color: Palette.textMuted,
+  },
+  suggestCard: {
+    backgroundColor: Palette.emeraldSoft,
+    borderWidth: 1,
+    borderColor: Palette.emeraldBorder,
+    borderRadius: Radius.xl,
+    padding: Spacing.md,
+    gap: 8,
+  },
+  suggestTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 4,
+  },
+  suggestKicker: {
+    color: Palette.emerald,
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.7,
+  },
+  suggestRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: Palette.surface,
+    borderWidth: 1,
+    borderRadius: Radius.md,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+  },
+  suggestName: {
+    color: Palette.text,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  suggestCount: {
+    color: Palette.textSecondary,
+    fontSize: 11,
+    marginTop: 1,
+  },
+  suggestBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: Radius.pill,
+  },
+  suggestBtnText: {
+    fontSize: 12,
+    fontWeight: '800',
   },
   sealedCard: {
     backgroundColor: Palette.violetSoft,

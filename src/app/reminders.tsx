@@ -9,6 +9,7 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Switch,
   Text,
@@ -17,21 +18,25 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { OnboardingModal } from '@/components/OnboardingModal';
 import { Palette, Radius, Spacing, TAG_COLORS } from '@/constants/theme';
 import {
   addReasonTag,
   addReminder,
+  completeOnboarding,
   deleteReasonTag,
   deleteReminder,
+  exportBackupJson,
   getReasonTags,
   getReminders,
+  importBackupJson,
   updateReminder,
 } from '@/db/repository';
 import {
   sendTestNotification,
   syncScheduledReminders,
 } from '@/services/notifications';
-import { ReasonTag, ReminderSetting } from '@/types/models';
+import { OnboardingProfile, ReasonTag, ReminderSetting } from '@/types/models';
 import { formatTime } from '@/utils/date';
 
 export default function RemindersScreen() {
@@ -51,11 +56,18 @@ export default function RemindersScreen() {
   const [newTagLabel, setNewTagLabel] = useState('');
   const [newTagColor, setNewTagColor] = useState(TAG_COLORS[0]);
 
+  // JSON Backup Restore Modal
+  const [restoreModal, setRestoreModal] = useState(false);
+  const [restoreText, setRestoreText] = useState('');
+
+  // Re-open Onboarding preview
+  const [onboardingPreview, setOnboardingPreview] = useState(false);
+
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     setTimeout(() => {
       setToast((curr) => (curr === msg ? null : curr));
-    }, 2600);
+    }, 2800);
   }, []);
 
   const loadAll = useCallback(async () => {
@@ -181,6 +193,67 @@ export default function RemindersScreen() {
     ]);
   };
 
+  const handleExportBackup = async () => {
+    try {
+      const json = await exportBackupJson();
+      await Share.share({
+        title: 'GünDüzen Veri Yedeği',
+        message: json,
+      });
+    } catch {
+      Alert.alert('Yedekleme Hatası', 'Yedek paylaşılırken bir sorun oluştu.');
+    }
+  };
+
+  const handleImportBackup = () => {
+    if (!restoreText.trim()) return;
+    Alert.alert(
+      'Yedekten Geri Yükle',
+      'Mevcut görevler ve şablonlar yapıştırdığın yedekle değiştirilecek. Devam edilsin mi?',
+      [
+        { text: 'İptal', style: 'cancel' },
+        {
+          text: 'Geri Yükle',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              const stats = await importBackupJson(restoreText);
+              setRestoreModal(false);
+              setRestoreText('');
+              await loadAll();
+              syncScheduledReminders().catch(() => {});
+              showToast(
+                `Geri yüklendi: ${stats.tasks} görev, ${stats.templates} şablon`
+              );
+            } catch (err) {
+              Alert.alert(
+                'Geri Yükleme Başarısız',
+                err instanceof Error ? err.message : 'Geçersiz yedek verisi.'
+              );
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const handleReRunOnboarding = async (cfg: {
+    profile: OnboardingProfile;
+    closeHour: number;
+    closeMinute: number;
+  }) => {
+    await completeOnboarding({
+      profile: cfg.profile,
+      closeHour: cfg.closeHour,
+      closeMinute: cfg.closeMinute,
+      replaceTemplates: true,
+    });
+    setOnboardingPreview(false);
+    await loadAll();
+    syncScheduledReminders().catch(() => {});
+    showToast('Başlangıç şablonları ve kapanış saati güncellendi');
+  };
+
   const adjustHour = (delta: number) => setRemHour((h) => (h + delta + 24) % 24);
   const adjustMinute = (delta: number) => setRemMinute((m) => (m + delta + 60) % 60);
 
@@ -188,8 +261,8 @@ export default function RemindersScreen() {
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <View style={styles.header}>
         <View>
-          <Text style={styles.title}>Hatırlatıcılar</Text>
-          <Text style={styles.subtitle}>Günün kırılma anlarını yakala</Text>
+          <Text style={styles.title}>Hatırlatıcı & Ayarlar</Text>
+          <Text style={styles.subtitle}>Bildirimler, sebep çipleri ve yedekleme</Text>
         </View>
         <Pressable
           onPress={openAddModal}
@@ -301,6 +374,43 @@ export default function RemindersScreen() {
             ))}
           </View>
         </View>
+
+        {/* JSON Backup & Onboarding Card */}
+        <View style={styles.tagSectionCard}>
+          <Text style={styles.sectionHeading}>Veri Yedekleme & Kurulum</Text>
+          <Text style={styles.sectionSub}>
+            Tüm verilerin sadece telefonunda saklanır. Telefon değiştirmeden önce JSON
+            yedeğini Drive, Notlar veya WhatsApp&apos;a kaydedebilirsin.
+          </Text>
+
+          <View style={styles.backupRow}>
+            <Pressable
+              onPress={handleExportBackup}
+              style={({ pressed }) => [styles.backupBtnPrimary, pressed && { opacity: 0.8 }]}>
+              <Ionicons name="share-outline" size={16} color={Palette.emerald} />
+              <Text style={[styles.backupBtnText, { color: Palette.emerald }]}>
+                Yedeği Dışa Aktar
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => setRestoreModal(true)}
+              style={({ pressed }) => [styles.backupBtnSecondary, pressed && { opacity: 0.8 }]}>
+              <Ionicons name="download-outline" size={16} color={Palette.text} />
+              <Text style={styles.backupBtnText}>Geri Yükle</Text>
+            </Pressable>
+          </View>
+
+          <Pressable
+            onPress={() => setOnboardingPreview(true)}
+            style={({ pressed }) => [styles.wizardRow, pressed && { opacity: 0.8 }]}>
+            <Ionicons name="sparkles-outline" size={16} color={Palette.violet} />
+            <Text style={styles.wizardRowText}>
+              Kurulum Sihirbazını &amp; Hazır Profilleri Aç
+            </Text>
+            <Ionicons name="chevron-forward" size={16} color={Palette.textMuted} />
+          </Pressable>
+        </View>
       </ScrollView>
 
       {toast && (
@@ -325,7 +435,6 @@ export default function RemindersScreen() {
               {editingRem ? 'Hatırlatıcıyı Düzenle' : 'Yeni Hatırlatıcı'}
             </Text>
 
-            {/* Time Stepper */}
             <View style={styles.timePickerRow}>
               <View style={styles.stepperCol}>
                 <Pressable onPress={() => adjustHour(1)} style={styles.stepBtn}>
@@ -383,6 +492,55 @@ export default function RemindersScreen() {
           </View>
         </KeyboardAvoidingView>
       </Modal>
+
+      {/* Restore JSON Backup Modal */}
+      <Modal
+        visible={restoreModal}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setRestoreModal(false)}>
+        <KeyboardAvoidingView
+          style={styles.backdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <Pressable style={styles.dismissArea} onPress={() => setRestoreModal(false)} />
+          <View style={styles.sheet}>
+            <View style={styles.handle} />
+            <Text style={styles.sheetTitle}>JSON Yedekten Geri Yükle</Text>
+            <Text style={styles.sectionSub}>
+              Daha önce dışa aktardığın GünDüzen JSON yedeğini aşağıya yapıştır:
+            </Text>
+
+            <TextInput
+              value={restoreText}
+              onChangeText={setRestoreText}
+              placeholder='{"app": "gunduzen", "version": 1, ...}'
+              placeholderTextColor={Palette.textMuted}
+              style={[
+                styles.input,
+                { minHeight: 130, textAlignVertical: 'top', marginTop: 12 },
+              ]}
+              multiline
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+
+            <Pressable
+              onPress={handleImportBackup}
+              disabled={!restoreText.trim()}
+              style={[styles.saveBtn, !restoreText.trim() && { opacity: 0.4 }]}>
+              <Text style={styles.saveBtnText}>Verileri Geri Yükle</Text>
+            </Pressable>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Re-open Onboarding Wizard */}
+      <OnboardingModal
+        visible={onboardingPreview}
+        allowSkip
+        onSkip={() => setOnboardingPreview(false)}
+        onComplete={handleReRunOnboarding}
+      />
     </SafeAreaView>
   );
 }
@@ -581,6 +739,56 @@ const styles = StyleSheet.create({
     borderWidth: 2.5,
     borderColor: Palette.white,
   },
+  backupRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  backupBtnPrimary: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: Palette.emeraldSoft,
+    borderWidth: 1,
+    borderColor: Palette.emeraldBorder,
+    borderRadius: Radius.md,
+    paddingVertical: 12,
+  },
+  backupBtnSecondary: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: Palette.surfaceElevated,
+    borderWidth: 1,
+    borderColor: Palette.border,
+    borderRadius: Radius.md,
+    paddingVertical: 12,
+  },
+  backupBtnText: {
+    color: Palette.text,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  wizardRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: Palette.bg,
+    borderWidth: 1,
+    borderColor: Palette.borderSubtle,
+    borderRadius: Radius.md,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+  },
+  wizardRowText: {
+    flex: 1,
+    color: Palette.text,
+    fontSize: 13,
+    fontWeight: '600',
+  },
   toast: {
     position: 'absolute',
     bottom: 24,
@@ -627,7 +835,7 @@ const styles = StyleSheet.create({
     color: Palette.text,
     fontSize: 19,
     fontWeight: '700',
-    marginBottom: 14,
+    marginBottom: 10,
   },
   timePickerRow: {
     flexDirection: 'row',

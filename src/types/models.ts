@@ -4,6 +4,8 @@ export type TimeSlot = 'sabah' | 'ogle' | 'aksam' | 'gece' | 'esnek';
 
 export type DayMood = 'harika' | 'verimli' | 'idare' | 'dagildim';
 
+export type OnboardingProfile = 'personal' | 'student' | 'worker' | 'blank';
+
 export interface Task {
   id: number;
   title: string;
@@ -26,6 +28,8 @@ export interface Template {
   description: string | null;
   color: string;
   icon: string;
+  /** JS weekday numbers: 0 = Pazar, 1 = Pzt ... 6 = Cmt */
+  weekdays: number[];
   created_at: string;
 }
 
@@ -79,7 +83,6 @@ export interface DayScoreSummary {
   failed: number;
   postponed: number;
   pending: number;
-  /** Completion rate (0..100). Completed = 100%, Partial = 50%. Excludes postponed from denominator if desired, or includes active tasks. */
   rate: number;
 }
 
@@ -124,9 +127,31 @@ export interface AnalyticsSummary {
   currentStreak: number;
   bestStreak: number;
   dailyTrend: DailyTrendPoint[];
+  heatmap30: DailyTrendPoint[];
+  heatmapHitDays: number;
   reasonBreakdown: ReasonStat[];
   timeSlotFailures: TimeSlotFailureStat[];
   chronicPostponed: PostponedTaskStat[];
   recentLogs: DailyLog[];
   mirrorMessage: string;
+}
+
+export interface BackupPayload {
+  app: 'gunduzen';
+  version: number;
+  exportedAt: string;
+  tasks: Task[];
+  templates: Array<{
+    id: number;
+    name: string;
+    description: string | null;
+    color: string;
+    icon: string;
+    weekdays: string;
+    created_at: string;
+  }>;
+  template_items: TemplateItem[];
+  daily_logs: DailyLog[];
+  reason_tags: ReasonTag[];
+  reminders: ReminderSetting[];
 }

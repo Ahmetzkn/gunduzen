@@ -13,17 +13,30 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { MOOD_OPTIONS, Palette, Radius, Spacing } from '@/constants/theme';
 import { getAnalytics } from '@/db/repository';
-import { AnalyticsSummary } from '@/types/models';
+import { AnalyticsSummary, DailyTrendPoint } from '@/types/models';
 import { formatShortDate } from '@/utils/date';
+
+function getHeatmapColor(pt: DailyTrendPoint): string {
+  if (pt.total === 0) return Palette.bg;
+  if (pt.rate >= 90) return '#10B981';
+  if (pt.rate >= 70) return 'rgba(16, 185, 129, 0.58)';
+  if (pt.rate >= 40) return 'rgba(245, 158, 11, 0.55)';
+  return 'rgba(239, 68, 68, 0.55)';
+}
 
 export default function AnalyticsScreen() {
   const [period, setPeriod] = useState<7 | 30>(7);
   const [data, setData] = useState<AnalyticsSummary | null>(null);
+  const [selectedHeatDay, setSelectedHeatDay] = useState<DailyTrendPoint | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
   const loadAnalytics = useCallback(async (days: 7 | 30) => {
     const summary = await getAnalytics(days);
     setData(summary);
+    setSelectedHeatDay((prev) => {
+      if (!prev) return summary.heatmap30[summary.heatmap30.length - 1] ?? null;
+      return summary.heatmap30.find((p) => p.date === prev.date) ?? null;
+    });
   }, []);
 
   useFocusEffect(
@@ -125,6 +138,97 @@ export default function AnalyticsScreen() {
               </View>
             </View>
 
+            {/* 30-Day Habit Heatmap */}
+            <View style={styles.sectionCard}>
+              <View style={styles.sectionHeader}>
+                <View>
+                  <Text style={styles.sectionTitle}>30 Günlük Isı Haritası</Text>
+                  <Text style={styles.heatmapSub}>
+                    Son 30 günde {data.heatmapHitDays} gün %70+ hedefine ulaştın
+                  </Text>
+                </View>
+                <Ionicons name="grid-outline" size={16} color={Palette.emerald} />
+              </View>
+
+              <View style={styles.heatmapGrid}>
+                {data.heatmap30.map((pt) => {
+                  const isSelected = selectedHeatDay?.date === pt.date;
+                  return (
+                    <Pressable
+                      key={pt.date}
+                      onPress={() => setSelectedHeatDay(pt)}
+                      style={[
+                        styles.heatCell,
+                        { backgroundColor: getHeatmapColor(pt) },
+                        isSelected && styles.heatCellSelected,
+                      ]}>
+                      <Text
+                        style={[
+                          styles.heatCellNum,
+                          pt.total > 0 && { color: Palette.white },
+                        ]}>
+                        {pt.date.slice(8)}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              {selectedHeatDay && (
+                <View style={styles.heatDetailBar}>
+                  <Text style={styles.heatDetailDate}>
+                    {formatShortDate(selectedHeatDay.date)} ({selectedHeatDay.shortLabel})
+                  </Text>
+                  <Text style={styles.heatDetailStat}>
+                    {selectedHeatDay.total === 0
+                      ? 'Görev girilmedi'
+                      : `%${selectedHeatDay.rate} · ${selectedHeatDay.total} hedef${
+                          selectedHeatDay.hitTarget ? ' · Seri günü ✓' : ''
+                        }`}
+                  </Text>
+                </View>
+              )}
+
+              {/* Legend */}
+              <View style={styles.legendRow}>
+                <View style={styles.legendItem}>
+                  <View style={[styles.legendDot, { backgroundColor: Palette.bg }]} />
+                  <Text style={styles.legendText}>Boş</Text>
+                </View>
+                <View style={styles.legendItem}>
+                  <View
+                    style={[
+                      styles.legendDot,
+                      { backgroundColor: 'rgba(239, 68, 68, 0.55)' },
+                    ]}
+                  />
+                  <Text style={styles.legendText}>&lt;%40</Text>
+                </View>
+                <View style={styles.legendItem}>
+                  <View
+                    style={[
+                      styles.legendDot,
+                      { backgroundColor: 'rgba(245, 158, 11, 0.55)' },
+                    ]}
+                  />
+                  <Text style={styles.legendText}>%40–69</Text>
+                </View>
+                <View style={styles.legendItem}>
+                  <View
+                    style={[
+                      styles.legendDot,
+                      { backgroundColor: 'rgba(16, 185, 129, 0.58)' },
+                    ]}
+                  />
+                  <Text style={styles.legendText}>%70+</Text>
+                </View>
+                <View style={styles.legendItem}>
+                  <View style={[styles.legendDot, { backgroundColor: '#10B981' }]} />
+                  <Text style={styles.legendText}>%90+</Text>
+                </View>
+              </View>
+            </View>
+
             {/* Daily Completion Bar Chart */}
             <View style={styles.sectionCard}>
               <View style={styles.sectionHeader}>
@@ -135,12 +239,14 @@ export default function AnalyticsScreen() {
               </View>
 
               <View style={styles.chartWrap}>
-                {/* 70% Target Line */}
                 <View style={styles.chartTargetLine} />
 
                 <View style={styles.barsRow}>
                   {trendBars.map((pt) => {
-                    const barHeight = Math.max(pt.total > 0 ? 6 : 3, Math.round(pt.rate * 1.1));
+                    const barHeight = Math.max(
+                      pt.total > 0 ? 6 : 3,
+                      Math.round(pt.rate * 1.1)
+                    );
                     const barColor =
                       pt.total === 0
                         ? Palette.surfaceElevated
@@ -190,9 +296,7 @@ export default function AnalyticsScreen() {
                     <View key={item.tag} style={styles.reasonRow}>
                       <View style={styles.reasonTopLine}>
                         <View style={styles.reasonNameWrap}>
-                          <View
-                            style={[styles.dot, { backgroundColor: item.color }]}
-                          />
+                          <View style={[styles.dot, { backgroundColor: item.color }]} />
                           <Text style={styles.reasonName}>{item.tag}</Text>
                         </View>
                         <Text style={styles.reasonCount}>
@@ -215,7 +319,6 @@ export default function AnalyticsScreen() {
                 </View>
               )}
 
-              {/* Hardest Time Slots */}
               {data.timeSlotFailures.length > 0 && (
                 <View style={styles.slotFailureBox}>
                   <Text style={styles.subLabel}>EN ÇOK AKSAYAN ZAMAN DİLİMLERİ</Text>
@@ -447,6 +550,78 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '700',
   },
+  heatmapSub: {
+    color: Palette.textSecondary,
+    fontSize: 12,
+    marginTop: 2,
+  },
+  heatmapGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  heatCell: {
+    width: '12.6%',
+    aspectRatio: 1,
+    borderRadius: Radius.sm,
+    borderWidth: 1,
+    borderColor: Palette.borderSubtle,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heatCellSelected: {
+    borderColor: Palette.white,
+    borderWidth: 2,
+  },
+  heatCellNum: {
+    color: Palette.textMuted,
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  heatDetailBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: Palette.bg,
+    borderWidth: 1,
+    borderColor: Palette.borderSubtle,
+    borderRadius: Radius.md,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  heatDetailDate: {
+    color: Palette.text,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  heatDetailStat: {
+    color: Palette.textSecondary,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  legendRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 2,
+  },
+  legendItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  legendDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 3,
+    borderWidth: 1,
+    borderColor: Palette.borderSubtle,
+  },
+  legendText: {
+    color: Palette.textMuted,
+    fontSize: 10,
+    fontWeight: '600',
+  },
   sectionMeta: {
     color: Palette.textMuted,
     fontSize: 12,
@@ -471,7 +646,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 0,
     right: 0,
-    bottom: 24 + 77, // 70% of 110px max bar height + bottom label offset
+    bottom: 24 + 77,
     borderTopWidth: 1,
     borderStyle: 'dashed',
     borderColor: 'rgba(16, 185, 129, 0.4)',
