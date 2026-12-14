@@ -1,7 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
+import * as Haptics from 'expo-haptics';
 import { useFocusEffect } from 'expo-router';
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
+  Alert,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -11,23 +13,30 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { MOOD_OPTIONS, Palette, Radius, Spacing } from '@/constants/theme';
-import { getAnalytics } from '@/db/repository';
+import { WeeklyWrappedModal } from '@/components/WeeklyWrappedModal';
+import { MOOD_OPTIONS, Radius, Spacing, ThemePalette } from '@/constants/theme';
+import { useAppTheme } from '@/context/ThemeContext';
+import { getAnalytics, useStreakFreeze } from '@/db/repository';
 import { AnalyticsSummary, DailyTrendPoint } from '@/types/models';
 import { formatShortDate } from '@/utils/date';
 
-function getHeatmapColor(pt: DailyTrendPoint): string {
-  if (pt.total === 0) return Palette.bg;
-  if (pt.rate >= 90) return '#10B981';
-  if (pt.rate >= 70) return 'rgba(16, 185, 129, 0.58)';
+function getHeatmapColor(pt: DailyTrendPoint, colors: ThemePalette): string {
+  if (pt.isFrozen) return colors.cyan;
+  if (pt.total === 0) return colors.bg;
+  if (pt.rate >= 90) return colors.emerald;
+  if (pt.rate >= 70) return 'rgba(16, 185, 129, 0.56)';
   if (pt.rate >= 40) return 'rgba(245, 158, 11, 0.55)';
   return 'rgba(239, 68, 68, 0.55)';
 }
 
 export default function AnalyticsScreen() {
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+
   const [period, setPeriod] = useState<7 | 30>(7);
   const [data, setData] = useState<AnalyticsSummary | null>(null);
   const [selectedHeatDay, setSelectedHeatDay] = useState<DailyTrendPoint | null>(null);
+  const [wrappedVisible, setWrappedVisible] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
   const loadAnalytics = useCallback(async (days: 7 | 30) => {
@@ -49,6 +58,21 @@ export default function AnalyticsScreen() {
     setRefreshing(true);
     await loadAnalytics(period);
     setRefreshing(false);
+  };
+
+  const handleFreezeYesterday = async () => {
+    if (!data?.freezeStatus.canFreezeYesterday) return;
+    try {
+      await useStreakFreeze(data.freezeStatus.yesterdayDate);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      await loadAnalytics(period);
+      Alert.alert('Seri Korundu 🧊', 'Dün için haftalık dondurma hakkın kullanıldı!');
+    } catch (err) {
+      Alert.alert(
+        'Dondurma Kullanılamadı',
+        err instanceof Error ? err.message : 'Haftalık hakkın dolmuş.'
+      );
+    }
   };
 
   const trendBars = data
@@ -91,21 +115,39 @@ export default function AnalyticsScreen() {
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
-            tintColor={Palette.indigo}
+            tintColor={colors.indigo}
           />
         }>
         {data && (
           <>
+            {/* Spotify-Wrapped Style Weekly Mirror Story Banner */}
+            <Pressable
+              onPress={() => setWrappedVisible(true)}
+              style={({ pressed }) => [styles.wrappedBanner, pressed && { opacity: 0.85 }]}>
+              <View style={styles.wrappedIcon}>
+                <Ionicons name="sparkles" size={20} color={colors.white} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.wrappedTitle}>
+                  {period} Günlük Ayna Hikayeni Aç
+                </Text>
+                <Text style={styles.wrappedSub}>
+                  En verimli saatin, XP puanın ve en sık bahanen kaydırılabilir kartlarda
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={20} color={colors.indigo} />
+            </Pressable>
+
             {/* Mirror Reflection Card */}
             <View style={styles.mirrorCard}>
               <View style={styles.mirrorHeader}>
-                <Ionicons name="sparkles" size={16} color={Palette.indigo} />
+                <Ionicons name="sparkles" size={16} color={colors.indigo} />
                 <Text style={styles.mirrorKicker}>AYNA ÖZETİ</Text>
               </View>
               <Text style={styles.mirrorText}>{data.mirrorMessage}</Text>
             </View>
 
-            {/* KPI Grid */}
+            {/* KPI Grid (Row 1: Success & Streak) */}
             <View style={styles.kpiRow}>
               <View style={styles.kpiCard}>
                 <Text style={styles.kpiLabel}>GENEL BAŞARI</Text>
@@ -115,10 +157,10 @@ export default function AnalyticsScreen() {
                     {
                       color:
                         data.overallRate >= 70
-                          ? Palette.emerald
+                          ? colors.emerald
                           : data.overallRate >= 45
-                            ? Palette.amber
-                            : Palette.coral,
+                            ? colors.amber
+                            : colors.coral,
                     },
                   ]}>
                   %{data.overallRate}
@@ -138,16 +180,69 @@ export default function AnalyticsScreen() {
               </View>
             </View>
 
+            {/* KPI Grid (Row 2: XP & Focus Hours) */}
+            <View style={styles.kpiRow}>
+              <View style={styles.kpiCard}>
+                <Text style={styles.kpiLabel}>TOPLAM XP</Text>
+                <Text style={[styles.kpiValue, { color: colors.violet }]}>
+                  {data.totalXp}
+                </Text>
+                <Text style={styles.kpiHint}>
+                  {data.disciplineXp} disiplin · {data.awarenessXp} farkındalık
+                </Text>
+              </View>
+
+              <View style={styles.kpiCard}>
+                <Text style={styles.kpiLabel}>ODAK & AKIŞ</Text>
+                <Text style={[styles.kpiValue, { color: colors.indigo }]}>
+                  {data.totalFocusMinutes >= 60
+                    ? `${(data.totalFocusMinutes / 60).toFixed(1).replace('.0', '')} sa`
+                    : `${data.totalFocusMinutes} dk`}
+                </Text>
+                <Text style={styles.kpiHint}>
+                  {data.deepWorkSessions > 0
+                    ? `+${data.deepWorkMinutes} dk Derin Akış`
+                    : data.bestTimeSlotLabel
+                      ? `En iyi: ${data.bestTimeSlotLabel}`
+                      : 'Zen sayacıyla ölç'}
+                </Text>
+              </View>
+            </View>
+
+            {/* Weekly Streak Freeze Shield Card */}
+            <View style={styles.freezeCard}>
+              <View style={styles.freezeHeader}>
+                <Text style={styles.freezeEmoji}>🧊</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.sectionTitle}>Haftalık Zincir Dondurma</Text>
+                  <Text style={styles.heatmapSub}>
+                    {data.freezeStatus.usedThisWeek
+                      ? `Bu haftaki hakkın kullanıldı (${formatShortDate(
+                          data.freezeStatus.frozenDateThisWeek!
+                        )})`
+                      : 'Bu hafta 1 koruma hakkın var — hasta veya yoğun günde serini korur.'}
+                  </Text>
+                </View>
+              </View>
+              {data.freezeStatus.canFreezeYesterday && (
+                <Pressable onPress={handleFreezeYesterday} style={styles.freezeActionBtn}>
+                  <Text style={styles.freezeActionText}>
+                    Dünü Dondur ({formatShortDate(data.freezeStatus.yesterdayDate)})
+                  </Text>
+                </Pressable>
+              )}
+            </View>
+
             {/* 30-Day Habit Heatmap */}
             <View style={styles.sectionCard}>
               <View style={styles.sectionHeader}>
                 <View>
                   <Text style={styles.sectionTitle}>30 Günlük Isı Haritası</Text>
                   <Text style={styles.heatmapSub}>
-                    Son 30 günde {data.heatmapHitDays} gün %70+ hedefine ulaştın
+                    Son 30 günde {data.heatmapHitDays} gün seri hedefine ulaştın
                   </Text>
                 </View>
-                <Ionicons name="grid-outline" size={16} color={Palette.emerald} />
+                <Ionicons name="grid-outline" size={16} color={colors.emerald} />
               </View>
 
               <View style={styles.heatmapGrid}>
@@ -159,15 +254,15 @@ export default function AnalyticsScreen() {
                       onPress={() => setSelectedHeatDay(pt)}
                       style={[
                         styles.heatCell,
-                        { backgroundColor: getHeatmapColor(pt) },
+                        { backgroundColor: getHeatmapColor(pt, colors) },
                         isSelected && styles.heatCellSelected,
                       ]}>
                       <Text
                         style={[
                           styles.heatCellNum,
-                          pt.total > 0 && { color: Palette.white },
+                          (pt.total > 0 || pt.isFrozen) && { color: colors.white },
                         ]}>
-                        {pt.date.slice(8)}
+                        {pt.isFrozen ? '🧊' : pt.date.slice(8)}
                       </Text>
                     </Pressable>
                   );
@@ -180,19 +275,20 @@ export default function AnalyticsScreen() {
                     {formatShortDate(selectedHeatDay.date)} ({selectedHeatDay.shortLabel})
                   </Text>
                   <Text style={styles.heatDetailStat}>
-                    {selectedHeatDay.total === 0
-                      ? 'Görev girilmedi'
-                      : `%${selectedHeatDay.rate} · ${selectedHeatDay.total} hedef${
-                          selectedHeatDay.hitTarget ? ' · Seri günü ✓' : ''
-                        }`}
+                    {selectedHeatDay.isFrozen
+                      ? 'Zincir Donduruldu 🧊'
+                      : selectedHeatDay.total === 0
+                        ? 'Görev girilmedi'
+                        : `%${selectedHeatDay.rate} · ${selectedHeatDay.total} hedef${
+                            selectedHeatDay.hitTarget ? ' · Seri ✓' : ''
+                          }`}
                   </Text>
                 </View>
               )}
 
-              {/* Legend */}
               <View style={styles.legendRow}>
                 <View style={styles.legendItem}>
-                  <View style={[styles.legendDot, { backgroundColor: Palette.bg }]} />
+                  <View style={[styles.legendDot, { backgroundColor: colors.bg }]} />
                   <Text style={styles.legendText}>Boş</Text>
                 </View>
                 <View style={styles.legendItem}>
@@ -214,17 +310,12 @@ export default function AnalyticsScreen() {
                   <Text style={styles.legendText}>%40–69</Text>
                 </View>
                 <View style={styles.legendItem}>
-                  <View
-                    style={[
-                      styles.legendDot,
-                      { backgroundColor: 'rgba(16, 185, 129, 0.58)' },
-                    ]}
-                  />
+                  <View style={[styles.legendDot, { backgroundColor: colors.emerald }]} />
                   <Text style={styles.legendText}>%70+</Text>
                 </View>
                 <View style={styles.legendItem}>
-                  <View style={[styles.legendDot, { backgroundColor: '#10B981' }]} />
-                  <Text style={styles.legendText}>%90+</Text>
+                  <View style={[styles.legendDot, { backgroundColor: colors.cyan }]} />
+                  <Text style={styles.legendText}>Donmuş</Text>
                 </View>
               </View>
             </View>
@@ -247,25 +338,29 @@ export default function AnalyticsScreen() {
                       pt.total > 0 ? 6 : 3,
                       Math.round(pt.rate * 1.1)
                     );
-                    const barColor =
-                      pt.total === 0
-                        ? Palette.surfaceElevated
+                    const barColor = pt.isFrozen
+                      ? colors.cyan
+                      : pt.total === 0
+                        ? colors.surfaceElevated
                         : pt.hitTarget
-                          ? Palette.emerald
+                          ? colors.emerald
                           : pt.rate >= 40
-                            ? Palette.amber
-                            : Palette.coral;
+                            ? colors.amber
+                            : colors.coral;
 
                     return (
                       <View key={pt.date} style={styles.barCol}>
                         <Text style={styles.barPctText}>
-                          {pt.total > 0 ? `${pt.rate}` : ''}
+                          {pt.isFrozen ? '🧊' : pt.total > 0 ? `${pt.rate}` : ''}
                         </Text>
                         <View style={styles.barTrack}>
                           <View
                             style={[
                               styles.barFill,
-                              { height: barHeight, backgroundColor: barColor },
+                              {
+                                height: pt.isFrozen ? 77 : barHeight,
+                                backgroundColor: barColor,
+                              },
                             ]}
                           />
                         </View>
@@ -341,7 +436,7 @@ export default function AnalyticsScreen() {
               <View style={styles.sectionCard}>
                 <View style={styles.sectionHeader}>
                   <Text style={styles.sectionTitle}>Sık Ertelenen Görevler</Text>
-                  <Ionicons name="repeat" size={16} color={Palette.amber} />
+                  <Ionicons name="repeat" size={16} color={colors.amber} />
                 </View>
                 <Text style={styles.emptySectionText}>
                   Üst üste 2+ kez ertelenen görevler genelde fazla büyük veya yanlış saate
@@ -368,7 +463,7 @@ export default function AnalyticsScreen() {
             <View style={styles.sectionCard}>
               <View style={styles.sectionHeader}>
                 <Text style={styles.sectionTitle}>Son Mühürlenen Günler</Text>
-                <Ionicons name="lock-closed-outline" size={16} color={Palette.violet} />
+                <Ionicons name="lock-closed-outline" size={16} color={colors.violet} />
               </View>
 
               {data.recentLogs.length === 0 ? (
@@ -393,8 +488,8 @@ export default function AnalyticsScreen() {
                               {
                                 color:
                                   log.completion_rate >= 70
-                                    ? Palette.emerald
-                                    : Palette.amber,
+                                    ? colors.emerald
+                                    : colors.amber,
                               },
                             ]}>
                             %{log.completion_rate}
@@ -412,421 +507,485 @@ export default function AnalyticsScreen() {
           </>
         )}
       </ScrollView>
+
+      <WeeklyWrappedModal
+        visible={wrappedVisible}
+        data={data}
+        onClose={() => setWrappedVisible(false)}
+      />
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: Palette.bg,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: Spacing.lg,
-    paddingTop: Spacing.sm,
-    paddingBottom: Spacing.md,
-  },
-  title: {
-    color: Palette.text,
-    fontSize: 23,
-    fontWeight: '800',
-  },
-  subtitle: {
-    color: Palette.textSecondary,
-    fontSize: 12,
-    marginTop: 2,
-  },
-  segment: {
-    flexDirection: 'row',
-    backgroundColor: Palette.surface,
-    borderWidth: 1,
-    borderColor: Palette.border,
-    borderRadius: Radius.md,
-    padding: 3,
-  },
-  segBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: Radius.sm,
-  },
-  segBtnActive: {
-    backgroundColor: Palette.indigo,
-  },
-  segText: {
-    color: Palette.textSecondary,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  segTextActive: {
-    color: Palette.white,
-  },
-  scrollContent: {
-    paddingHorizontal: Spacing.lg,
-    paddingBottom: 40,
-    gap: 14,
-  },
-  mirrorCard: {
-    backgroundColor: Palette.indigoSoft,
-    borderWidth: 1,
-    borderColor: Palette.indigoBorder,
-    borderRadius: Radius.xl,
-    padding: Spacing.lg,
-    gap: 8,
-  },
-  mirrorHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  mirrorKicker: {
-    color: Palette.indigo,
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 1,
-  },
-  mirrorText: {
-    color: Palette.text,
-    fontSize: 14,
-    lineHeight: 21,
-    fontWeight: '500',
-  },
-  kpiRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  kpiCard: {
-    flex: 1,
-    backgroundColor: Palette.surface,
-    borderWidth: 1,
-    borderColor: Palette.border,
-    borderRadius: Radius.xl,
-    padding: Spacing.lg,
-    gap: 4,
-  },
-  kpiLabel: {
-    color: Palette.textMuted,
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 0.8,
-  },
-  kpiValue: {
-    color: Palette.text,
-    fontSize: 28,
-    fontWeight: '900',
-  },
-  streakLine: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: 5,
-  },
-  kpiUnit: {
-    color: Palette.textSecondary,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  kpiHint: {
-    color: Palette.textSecondary,
-    fontSize: 11,
-    marginTop: 2,
-  },
-  sectionCard: {
-    backgroundColor: Palette.surface,
-    borderWidth: 1,
-    borderColor: Palette.border,
-    borderRadius: Radius.xl,
-    padding: Spacing.lg,
-    gap: 12,
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  sectionTitle: {
-    color: Palette.text,
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  heatmapSub: {
-    color: Palette.textSecondary,
-    fontSize: 12,
-    marginTop: 2,
-  },
-  heatmapGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  heatCell: {
-    width: '12.6%',
-    aspectRatio: 1,
-    borderRadius: Radius.sm,
-    borderWidth: 1,
-    borderColor: Palette.borderSubtle,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  heatCellSelected: {
-    borderColor: Palette.white,
-    borderWidth: 2,
-  },
-  heatCellNum: {
-    color: Palette.textMuted,
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  heatDetailBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: Palette.bg,
-    borderWidth: 1,
-    borderColor: Palette.borderSubtle,
-    borderRadius: Radius.md,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-  },
-  heatDetailDate: {
-    color: Palette.text,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  heatDetailStat: {
-    color: Palette.textSecondary,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  legendRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingTop: 2,
-  },
-  legendItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  legendDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 3,
-    borderWidth: 1,
-    borderColor: Palette.borderSubtle,
-  },
-  legendText: {
-    color: Palette.textMuted,
-    fontSize: 10,
-    fontWeight: '600',
-  },
-  sectionMeta: {
-    color: Palette.textMuted,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  targetBadge: {
-    color: Palette.emerald,
-    backgroundColor: Palette.emeraldSoft,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: Radius.pill,
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  chartWrap: {
-    height: 155,
-    justifyContent: 'flex-end',
-    position: 'relative',
-    paddingTop: 18,
-  },
-  chartTargetLine: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 24 + 77,
-    borderTopWidth: 1,
-    borderStyle: 'dashed',
-    borderColor: 'rgba(16, 185, 129, 0.4)',
-  },
-  barsRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    justifyContent: 'space-between',
-    gap: 4,
-  },
-  barCol: {
-    flex: 1,
-    alignItems: 'center',
-    gap: 4,
-  },
-  barPctText: {
-    color: Palette.textMuted,
-    fontSize: 10,
-    fontWeight: '700',
-    height: 14,
-  },
-  barTrack: {
-    width: '100%',
-    maxWidth: 26,
-    height: 110,
-    justifyContent: 'flex-end',
-    alignItems: 'center',
-    backgroundColor: Palette.bg,
-    borderRadius: Radius.sm,
-    overflow: 'hidden',
-  },
-  barFill: {
-    width: '100%',
-    borderRadius: Radius.sm,
-  },
-  barDayLabel: {
-    color: Palette.textSecondary,
-    fontSize: 10,
-    fontWeight: '600',
-  },
-  emptySectionText: {
-    color: Palette.textSecondary,
-    fontSize: 13,
-    lineHeight: 19,
-  },
-  reasonList: {
-    gap: 12,
-  },
-  reasonRow: {
-    gap: 6,
-  },
-  reasonTopLine: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  reasonNameWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    flex: 1,
-  },
-  dot: {
-    width: 8,
-    height: 8,
-    borderRadius: Radius.pill,
-  },
-  reasonName: {
-    color: Palette.text,
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  reasonCount: {
-    color: Palette.textSecondary,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  hBarTrack: {
-    height: 8,
-    borderRadius: Radius.pill,
-    backgroundColor: Palette.bg,
-    overflow: 'hidden',
-  },
-  hBarFill: {
-    height: '100%',
-    borderRadius: Radius.pill,
-  },
-  slotFailureBox: {
-    borderTopWidth: 1,
-    borderTopColor: Palette.borderSubtle,
-    paddingTop: 12,
-    gap: 8,
-  },
-  subLabel: {
-    color: Palette.textMuted,
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 0.8,
-  },
-  slotPillsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  slotFailPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: Palette.coralSoft,
-    borderWidth: 1,
-    borderColor: Palette.coralBorder,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: Radius.pill,
-  },
-  slotFailName: {
-    color: Palette.text,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  slotFailCount: {
-    color: Palette.coral,
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  postponedRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-    backgroundColor: Palette.bg,
-    borderWidth: 1,
-    borderColor: Palette.borderSubtle,
-    borderRadius: Radius.md,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-  },
-  postponedTitle: {
-    color: Palette.text,
-    fontSize: 13,
-    fontWeight: '600',
-    flex: 1,
-  },
-  postponedCountBadge: {
-    backgroundColor: Palette.amberSoft,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: Radius.pill,
-  },
-  postponedCountText: {
-    color: Palette.amber,
-    fontSize: 11,
-    fontWeight: '800',
-  },
-  logItem: {
-    backgroundColor: Palette.bg,
-    borderWidth: 1,
-    borderColor: Palette.borderSubtle,
-    borderRadius: Radius.md,
-    padding: 12,
-    gap: 5,
-  },
-  logHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  logMood: {
-    color: Palette.text,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  logRate: {
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  logNote: {
-    color: Palette.textSecondary,
-    fontSize: 12,
-    fontStyle: 'italic',
-    lineHeight: 18,
-  },
-});
+const makeStyles = (colors: ThemePalette) =>
+  StyleSheet.create({
+    safeArea: {
+      flex: 1,
+      backgroundColor: colors.bg,
+    },
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: Spacing.lg,
+      paddingTop: Spacing.sm,
+      paddingBottom: Spacing.md,
+    },
+    title: {
+      color: colors.text,
+      fontSize: 23,
+      fontWeight: '800',
+    },
+    subtitle: {
+      color: colors.textSecondary,
+      fontSize: 12,
+      marginTop: 2,
+    },
+    segment: {
+      flexDirection: 'row',
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: Radius.md,
+      padding: 3,
+    },
+    segBtn: {
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: Radius.sm,
+    },
+    segBtnActive: {
+      backgroundColor: colors.indigo,
+    },
+    segText: {
+      color: colors.textSecondary,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    segTextActive: {
+      color: colors.white,
+    },
+    scrollContent: {
+      paddingHorizontal: Spacing.lg,
+      paddingBottom: 40,
+      gap: 14,
+    },
+    wrappedBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+      backgroundColor: colors.surface,
+      borderWidth: 1.5,
+      borderColor: colors.indigoBorder,
+      borderRadius: Radius.xl,
+      padding: Spacing.lg,
+    },
+    wrappedIcon: {
+      width: 42,
+      height: 42,
+      borderRadius: Radius.md,
+      backgroundColor: colors.indigo,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    wrappedTitle: {
+      color: colors.text,
+      fontSize: 15,
+      fontWeight: '800',
+    },
+    wrappedSub: {
+      color: colors.textSecondary,
+      fontSize: 12,
+      marginTop: 2,
+      lineHeight: 17,
+    },
+    mirrorCard: {
+      backgroundColor: colors.indigoSoft,
+      borderWidth: 1,
+      borderColor: colors.indigoBorder,
+      borderRadius: Radius.xl,
+      padding: Spacing.lg,
+      gap: 8,
+    },
+    mirrorHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    mirrorKicker: {
+      color: colors.indigo,
+      fontSize: 11,
+      fontWeight: '800',
+      letterSpacing: 1,
+    },
+    mirrorText: {
+      color: colors.text,
+      fontSize: 14,
+      lineHeight: 21,
+      fontWeight: '500',
+    },
+    kpiRow: {
+      flexDirection: 'row',
+      gap: 10,
+    },
+    kpiCard: {
+      flex: 1,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: Radius.xl,
+      padding: Spacing.lg,
+      gap: 4,
+    },
+    kpiLabel: {
+      color: colors.textMuted,
+      fontSize: 10,
+      fontWeight: '800',
+      letterSpacing: 0.8,
+    },
+    kpiValue: {
+      color: colors.text,
+      fontSize: 27,
+      fontWeight: '900',
+      fontVariant: ['tabular-nums'],
+    },
+    streakLine: {
+      flexDirection: 'row',
+      alignItems: 'baseline',
+      gap: 5,
+    },
+    kpiUnit: {
+      color: colors.textSecondary,
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    kpiHint: {
+      color: colors.textSecondary,
+      fontSize: 11,
+      marginTop: 2,
+    },
+    freezeCard: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.cyanBorder,
+      borderRadius: Radius.xl,
+      padding: Spacing.lg,
+      gap: 10,
+    },
+    freezeHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+    },
+    freezeEmoji: {
+      fontSize: 26,
+    },
+    freezeActionBtn: {
+      backgroundColor: colors.cyan,
+      paddingVertical: 10,
+      borderRadius: Radius.md,
+      alignItems: 'center',
+    },
+    freezeActionText: {
+      color: colors.white,
+      fontSize: 13,
+      fontWeight: '800',
+    },
+    sectionCard: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: Radius.xl,
+      padding: Spacing.lg,
+      gap: 12,
+    },
+    sectionHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    sectionTitle: {
+      color: colors.text,
+      fontSize: 16,
+      fontWeight: '700',
+    },
+    heatmapSub: {
+      color: colors.textSecondary,
+      fontSize: 12,
+      marginTop: 2,
+    },
+    heatmapGrid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 6,
+    },
+    heatCell: {
+      width: '12.6%',
+      aspectRatio: 1,
+      borderRadius: Radius.sm,
+      borderWidth: 1,
+      borderColor: colors.borderSubtle,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    heatCellSelected: {
+      borderColor: colors.text,
+      borderWidth: 2,
+    },
+    heatCellNum: {
+      color: colors.textMuted,
+      fontSize: 10,
+      fontWeight: '700',
+    },
+    heatDetailBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: colors.bg,
+      borderWidth: 1,
+      borderColor: colors.borderSubtle,
+      borderRadius: Radius.md,
+      paddingHorizontal: 12,
+      paddingVertical: 9,
+    },
+    heatDetailDate: {
+      color: colors.text,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    heatDetailStat: {
+      color: colors.textSecondary,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    legendRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingTop: 2,
+    },
+    legendItem: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+    },
+    legendDot: {
+      width: 10,
+      height: 10,
+      borderRadius: 3,
+      borderWidth: 1,
+      borderColor: colors.borderSubtle,
+    },
+    legendText: {
+      color: colors.textMuted,
+      fontSize: 10,
+      fontWeight: '600',
+    },
+    sectionMeta: {
+      color: colors.textMuted,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    targetBadge: {
+      color: colors.emerald,
+      backgroundColor: colors.emeraldSoft,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: Radius.pill,
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    chartWrap: {
+      height: 155,
+      justifyContent: 'flex-end',
+      position: 'relative',
+      paddingTop: 18,
+    },
+    chartTargetLine: {
+      position: 'absolute',
+      left: 0,
+      right: 0,
+      bottom: 24 + 77,
+      borderTopWidth: 1,
+      borderStyle: 'dashed',
+      borderColor: 'rgba(16, 185, 129, 0.4)',
+    },
+    barsRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-end',
+      justifyContent: 'space-between',
+      gap: 4,
+    },
+    barCol: {
+      flex: 1,
+      alignItems: 'center',
+      gap: 4,
+    },
+    barPctText: {
+      color: colors.textMuted,
+      fontSize: 10,
+      fontWeight: '700',
+      height: 14,
+    },
+    barTrack: {
+      width: '100%',
+      maxWidth: 26,
+      height: 110,
+      justifyContent: 'flex-end',
+      alignItems: 'center',
+      backgroundColor: colors.bg,
+      borderRadius: Radius.sm,
+      overflow: 'hidden',
+    },
+    barFill: {
+      width: '100%',
+      borderRadius: Radius.sm,
+    },
+    barDayLabel: {
+      color: colors.textSecondary,
+      fontSize: 10,
+      fontWeight: '600',
+    },
+    emptySectionText: {
+      color: colors.textSecondary,
+      fontSize: 13,
+      lineHeight: 19,
+    },
+    reasonList: {
+      gap: 12,
+    },
+    reasonRow: {
+      gap: 6,
+    },
+    reasonTopLine: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    reasonNameWrap: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+      flex: 1,
+    },
+    dot: {
+      width: 8,
+      height: 8,
+      borderRadius: Radius.pill,
+    },
+    reasonName: {
+      color: colors.text,
+      fontSize: 13,
+      fontWeight: '600',
+    },
+    reasonCount: {
+      color: colors.textSecondary,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    hBarTrack: {
+      height: 8,
+      borderRadius: Radius.pill,
+      backgroundColor: colors.bg,
+      overflow: 'hidden',
+    },
+    hBarFill: {
+      height: '100%',
+      borderRadius: Radius.pill,
+    },
+    slotFailureBox: {
+      borderTopWidth: 1,
+      borderTopColor: colors.borderSubtle,
+      paddingTop: 12,
+      gap: 8,
+    },
+    subLabel: {
+      color: colors.textMuted,
+      fontSize: 10,
+      fontWeight: '800',
+      letterSpacing: 0.8,
+    },
+    slotPillsRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+    },
+    slotFailPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      backgroundColor: colors.coralSoft,
+      borderWidth: 1,
+      borderColor: colors.coralBorder,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: Radius.pill,
+    },
+    slotFailName: {
+      color: colors.text,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    slotFailCount: {
+      color: colors.coral,
+      fontSize: 12,
+      fontWeight: '800',
+    },
+    postponedRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 10,
+      backgroundColor: colors.bg,
+      borderWidth: 1,
+      borderColor: colors.borderSubtle,
+      borderRadius: Radius.md,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+    },
+    postponedTitle: {
+      color: colors.text,
+      fontSize: 13,
+      fontWeight: '600',
+      flex: 1,
+    },
+    postponedCountBadge: {
+      backgroundColor: colors.amberSoft,
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      borderRadius: Radius.pill,
+    },
+    postponedCountText: {
+      color: colors.amber,
+      fontSize: 11,
+      fontWeight: '800',
+    },
+    logItem: {
+      backgroundColor: colors.bg,
+      borderWidth: 1,
+      borderColor: colors.borderSubtle,
+      borderRadius: Radius.md,
+      padding: 12,
+      gap: 5,
+    },
+    logHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    logMood: {
+      color: colors.text,
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    logRate: {
+      fontSize: 13,
+      fontWeight: '800',
+    },
+    logNote: {
+      color: colors.textSecondary,
+      fontSize: 12,
+      fontStyle: 'italic',
+      lineHeight: 18,
+    },
+  });

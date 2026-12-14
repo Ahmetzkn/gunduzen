@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Modal,
@@ -12,7 +12,13 @@ import {
   View,
 } from 'react-native';
 
-import { Palette, Radius, Spacing } from '@/constants/theme';
+import {
+  Radius,
+  Spacing,
+  ThemePalette,
+  VISUAL_EXCUSE_MATRIX,
+} from '@/constants/theme';
+import { useAppTheme } from '@/context/ThemeContext';
 import { ReasonTag, Task } from '@/types/models';
 
 interface ReasonSheetModalProps {
@@ -36,19 +42,27 @@ export function ReasonSheetModal({
   onConfirmPartial,
   onQuickAddTag,
 }: ReasonSheetModalProps) {
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+
   const [note, setNote] = useState('');
+  const [showNoteInput, setShowNoteInput] = useState(false);
   const [addingTag, setAddingTag] = useState(false);
   const [newTagText, setNewTagText] = useState('');
 
   useEffect(() => {
     if (visible) {
       setNote(task?.fail_reason_note ?? '');
+      setShowNoteInput(Boolean(task?.fail_reason_note));
       setAddingTag(false);
       setNewTagText('');
     }
   }, [visible, task]);
 
   if (!task) return null;
+
+  const matrixLabels = new Set(VISUAL_EXCUSE_MATRIX.map((m) => m.tag.toLowerCase()));
+  const extraTags = reasonTags.filter((t) => !matrixLabels.has(t.label.toLowerCase()));
 
   const handleSelectChip = (label: string) => {
     onConfirmFail(task, label, note.trim());
@@ -76,18 +90,27 @@ export function ReasonSheetModal({
           {/* Header */}
           <View style={styles.header}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.kicker}>
-                {mode === 'fail' ? 'HESAP VEREBİLİRLİK' : 'KISMİ TAMAMLAMA (%50)'}
-              </Text>
+              <View style={styles.kickerRow}>
+                <Text
+                  style={[
+                    styles.kicker,
+                    { color: mode === 'fail' ? colors.amber : colors.amber },
+                  ]}>
+                  {mode === 'fail' ? 'ÖZ-FARKINDALIK AYNASI' : 'KISMİ TAMAMLAMA (%50)'}
+                </Text>
+                <View style={styles.xpPill}>
+                  <Text style={styles.xpPillText}>+10 XP</Text>
+                </View>
+              </View>
               <Text style={styles.title} numberOfLines={2}>
-                {mode === 'fail' ? 'Neden yapamadın?' : 'Ne kadarını yapabildin?'}
+                {mode === 'fail' ? 'Seni ne durdurdu?' : 'Ne kadarını yapabildin?'}
               </Text>
               <Text style={styles.taskPreview} numberOfLines={1}>
                 {task.title}
               </Text>
             </View>
             <Pressable onPress={onClose} hitSlop={10} style={styles.closeBtn}>
-              <Ionicons name="close" size={20} color={Palette.textSecondary} />
+              <Ionicons name="close" size={20} color={colors.textSecondary} />
             </Pressable>
           </View>
 
@@ -96,46 +119,80 @@ export function ReasonSheetModal({
               showsVerticalScrollIndicator={false}
               keyboardShouldPersistTaps="handled"
               contentContainerStyle={styles.content}>
-              {/* Optional short note first so 1-tap chip immediately saves with it */}
-              <TextInput
-                value={note}
-                onChangeText={setNote}
-                placeholder="İsteğe bağlı kısa not (örn: yurda geç döndüm)..."
-                placeholderTextColor={Palette.textMuted}
-                style={styles.input}
-                maxLength={140}
-              />
-
-              <Text style={styles.helperText}>
-                Tek dokunuşla sebep seç — seçtiğin an kaydedilir:
-              </Text>
-
-              <View style={styles.chipGrid}>
-                {reasonTags.map((tag) => (
+              {/* 4-Icon Visual Excuse Matrix (2x2 Zero-Typing Grid) */}
+              <View style={styles.matrixGrid}>
+                {VISUAL_EXCUSE_MATRIX.map((card) => (
                   <Pressable
-                    key={tag.id}
-                    onPress={() => handleSelectChip(tag.label)}
+                    key={card.tag}
+                    onPress={() => handleSelectChip(card.tag)}
                     style={({ pressed }) => [
-                      styles.chip,
-                      { borderColor: `${tag.color}66` },
-                      pressed && styles.chipPressed,
+                      styles.matrixCard,
+                      { borderColor: `${card.color}55` },
+                      pressed && styles.matrixCardPressed,
                     ]}>
-                    <View style={[styles.chipDot, { backgroundColor: tag.color }]} />
-                    <Text style={styles.chipText}>{tag.label}</Text>
-                  </Pressable>
-                ))}
-
-                {!addingTag && onQuickAddTag && (
-                  <Pressable
-                    onPress={() => setAddingTag(true)}
-                    style={[styles.chip, styles.addChip]}>
-                    <Ionicons name="add" size={16} color={Palette.indigo} />
-                    <Text style={[styles.chipText, { color: Palette.indigo }]}>
-                      Yeni Sebep
+                    <Text style={styles.matrixEmoji}>{card.emoji}</Text>
+                    <Text style={styles.matrixTitle}>{card.tag}</Text>
+                    <Text style={styles.matrixSub} numberOfLines={1}>
+                      {card.subtitle}
                     </Text>
                   </Pressable>
-                )}
+                ))}
               </View>
+
+              {/* Optional note toggle (keeps keyboard hidden by default!) */}
+              {!showNoteInput ? (
+                <Pressable
+                  onPress={() => setShowNoteInput(true)}
+                  style={styles.noteToggleBtn}>
+                  <Ionicons name="create-outline" size={15} color={colors.textSecondary} />
+                  <Text style={styles.noteToggleText}>
+                    İstersen kısa not ekle (önce yaz, sonra ikona dokun)
+                  </Text>
+                </Pressable>
+              ) : (
+                <TextInput
+                  value={note}
+                  onChangeText={setNote}
+                  placeholder="Kısa not (örn: yurda geç döndüm)..."
+                  placeholderTextColor={colors.textMuted}
+                  style={styles.input}
+                  autoFocus
+                  maxLength={140}
+                />
+              )}
+
+              {/* Extra / Custom Tags */}
+              {(extraTags.length > 0 || onQuickAddTag) && (
+                <View style={styles.extraSection}>
+                  <Text style={styles.extraLabel}>DİĞER ETİKETLERİN</Text>
+                  <View style={styles.chipGrid}>
+                    {extraTags.map((tag) => (
+                      <Pressable
+                        key={tag.id}
+                        onPress={() => handleSelectChip(tag.label)}
+                        style={({ pressed }) => [
+                          styles.chip,
+                          { borderColor: `${tag.color}55` },
+                          pressed && styles.chipPressed,
+                        ]}>
+                        <View style={[styles.chipDot, { backgroundColor: tag.color }]} />
+                        <Text style={styles.chipText}>{tag.label}</Text>
+                      </Pressable>
+                    ))}
+
+                    {!addingTag && onQuickAddTag && (
+                      <Pressable
+                        onPress={() => setAddingTag(true)}
+                        style={[styles.chip, styles.addChip]}>
+                        <Ionicons name="add" size={15} color={colors.indigo} />
+                        <Text style={[styles.chipText, { color: colors.indigo }]}>
+                          Yeni Sebep
+                        </Text>
+                      </Pressable>
+                    )}
+                  </View>
+                </View>
+              )}
 
               {addingTag && (
                 <View style={styles.newTagRow}>
@@ -143,7 +200,7 @@ export function ReasonSheetModal({
                     value={newTagText}
                     onChangeText={setNewTagText}
                     placeholder="Örn: Başım ağrıyordu"
-                    placeholderTextColor={Palette.textMuted}
+                    placeholderTextColor={colors.textMuted}
                     style={[styles.input, { flex: 1, marginBottom: 0 }]}
                     autoFocus
                     maxLength={40}
@@ -160,13 +217,14 @@ export function ReasonSheetModal({
           ) : (
             <View style={styles.content}>
               <Text style={styles.helperText}>
-                Zincirin kırılmadı! Yarım da olsa emek verdiğin için %50 puan sayılacak.
+                Zincirin kırılmadı! Yarım da olsa emek verdiğin için %50 puan ve +10 XP
+                kazanacaksın.
               </Text>
               <TextInput
                 value={note}
                 onChangeText={setNote}
                 placeholder="İsteğe bağlı kısa not (örn: 50 dk yerine 25 dk çalıştım)"
-                placeholderTextColor={Palette.textMuted}
+                placeholderTextColor={colors.textMuted}
                 style={styles.input}
                 maxLength={140}
               />
@@ -174,11 +232,11 @@ export function ReasonSheetModal({
                 onPress={() => onConfirmPartial(task, note.trim())}
                 style={({ pressed }) => [
                   styles.primaryBtn,
-                  { backgroundColor: Palette.amber },
+                  { backgroundColor: colors.amber },
                   pressed && { opacity: 0.85 },
                 ]}>
-                <Ionicons name="contrast" size={18} color={Palette.black} />
-                <Text style={[styles.primaryBtnText, { color: Palette.black }]}>
+                <Ionicons name="contrast" size={18} color={colors.black} />
+                <Text style={[styles.primaryBtnText, { color: colors.black }]}>
                   Kısmen Yaptım Olarak Kaydet
                 </Text>
               </Pressable>
@@ -190,147 +248,218 @@ export function ReasonSheetModal({
   );
 }
 
-const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: Palette.overlay,
-    justifyContent: 'flex-end',
-  },
-  dismissArea: {
-    flex: 1,
-  },
-  sheet: {
-    backgroundColor: Palette.surface,
-    borderTopLeftRadius: Radius.xl,
-    borderTopRightRadius: Radius.xl,
-    borderTopWidth: 1,
-    borderColor: Palette.border,
-    paddingHorizontal: Spacing.xl,
-    paddingTop: 10,
-    paddingBottom: 28,
-    maxHeight: '82%',
-  },
-  handle: {
-    width: 40,
-    height: 4,
-    borderRadius: Radius.pill,
-    backgroundColor: Palette.border,
-    alignSelf: 'center',
-    marginBottom: 14,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 12,
-    marginBottom: 14,
-  },
-  kicker: {
-    color: Palette.coral,
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 1,
-    marginBottom: 4,
-  },
-  title: {
-    color: Palette.text,
-    fontSize: 20,
-    fontWeight: '700',
-  },
-  taskPreview: {
-    color: Palette.textSecondary,
-    fontSize: 13,
-    marginTop: 4,
-  },
-  closeBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: Radius.pill,
-    backgroundColor: Palette.surfaceElevated,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  content: {
-    gap: 12,
-    paddingBottom: 6,
-  },
-  helperText: {
-    color: Palette.textSecondary,
-    fontSize: 13,
-    lineHeight: 18,
-  },
-  input: {
-    backgroundColor: Palette.bg,
-    borderWidth: 1,
-    borderColor: Palette.border,
-    borderRadius: Radius.md,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    color: Palette.text,
-    fontSize: 14,
-  },
-  chipGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  chip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    backgroundColor: Palette.surfaceElevated,
-    borderWidth: 1,
-    borderColor: Palette.border,
-    paddingHorizontal: 13,
-    paddingVertical: 10,
-    borderRadius: Radius.md,
-  },
-  chipPressed: {
-    backgroundColor: Palette.surfacePressed,
-    transform: [{ scale: 0.97 }],
-  },
-  chipDot: {
-    width: 8,
-    height: 8,
-    borderRadius: Radius.pill,
-  },
-  chipText: {
-    color: Palette.text,
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  addChip: {
-    borderStyle: 'dashed',
-    borderColor: Palette.indigoBorder,
-    backgroundColor: Palette.indigoSoft,
-  },
-  newTagRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginTop: 4,
-  },
-  newTagSaveBtn: {
-    backgroundColor: Palette.indigo,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    borderRadius: Radius.md,
-  },
-  newTagSaveText: {
-    color: Palette.white,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  primaryBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 14,
-    borderRadius: Radius.md,
-    marginTop: 4,
-  },
-  primaryBtnText: {
-    fontSize: 15,
-    fontWeight: '700',
-  },
-});
+const makeStyles = (colors: ThemePalette) =>
+  StyleSheet.create({
+    backdrop: {
+      flex: 1,
+      backgroundColor: colors.overlay,
+      justifyContent: 'flex-end',
+    },
+    dismissArea: {
+      flex: 1,
+    },
+    sheet: {
+      backgroundColor: colors.surface,
+      borderTopLeftRadius: Radius.xl,
+      borderTopRightRadius: Radius.xl,
+      borderTopWidth: 1,
+      borderColor: colors.border,
+      paddingHorizontal: Spacing.xl,
+      paddingTop: 10,
+      paddingBottom: 28,
+      maxHeight: '86%',
+    },
+    handle: {
+      width: 40,
+      height: 4,
+      borderRadius: Radius.pill,
+      backgroundColor: colors.border,
+      alignSelf: 'center',
+      marginBottom: 14,
+    },
+    header: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 12,
+      marginBottom: 14,
+    },
+    kickerRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      marginBottom: 4,
+    },
+    kicker: {
+      fontSize: 11,
+      fontWeight: '800',
+      letterSpacing: 1,
+    },
+    xpPill: {
+      backgroundColor: colors.violetSoft,
+      paddingHorizontal: 7,
+      paddingVertical: 2,
+      borderRadius: Radius.pill,
+    },
+    xpPillText: {
+      color: colors.violet,
+      fontSize: 10,
+      fontWeight: '800',
+    },
+    title: {
+      color: colors.text,
+      fontSize: 20,
+      fontWeight: '800',
+    },
+    taskPreview: {
+      color: colors.textSecondary,
+      fontSize: 13,
+      marginTop: 3,
+    },
+    closeBtn: {
+      width: 32,
+      height: 32,
+      borderRadius: Radius.pill,
+      backgroundColor: colors.surfaceElevated,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    content: {
+      gap: 12,
+      paddingBottom: 6,
+    },
+    matrixGrid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 10,
+    },
+    matrixCard: {
+      width: '48.2%',
+      backgroundColor: colors.bg,
+      borderWidth: 1.5,
+      borderRadius: Radius.lg,
+      paddingVertical: 14,
+      paddingHorizontal: 12,
+      gap: 4,
+    },
+    matrixCardPressed: {
+      backgroundColor: colors.surfacePressed,
+      transform: [{ scale: 0.97 }],
+    },
+    matrixEmoji: {
+      fontSize: 24,
+      marginBottom: 2,
+    },
+    matrixTitle: {
+      color: colors.text,
+      fontSize: 14,
+      fontWeight: '800',
+    },
+    matrixSub: {
+      color: colors.textMuted,
+      fontSize: 11,
+    },
+    noteToggleBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      paddingVertical: 9,
+      borderRadius: Radius.md,
+      backgroundColor: colors.surfaceElevated,
+    },
+    noteToggleText: {
+      color: colors.textSecondary,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    helperText: {
+      color: colors.textSecondary,
+      fontSize: 13,
+      lineHeight: 18,
+    },
+    input: {
+      backgroundColor: colors.bg,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: Radius.md,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      color: colors.text,
+      fontSize: 14,
+    },
+    extraSection: {
+      gap: 8,
+      marginTop: 2,
+    },
+    extraLabel: {
+      color: colors.textMuted,
+      fontSize: 10,
+      fontWeight: '800',
+      letterSpacing: 0.8,
+    },
+    chipGrid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 7,
+    },
+    chip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: 1,
+      borderColor: colors.border,
+      paddingHorizontal: 11,
+      paddingVertical: 8,
+      borderRadius: Radius.pill,
+    },
+    chipPressed: {
+      backgroundColor: colors.surfacePressed,
+      transform: [{ scale: 0.97 }],
+    },
+    chipDot: {
+      width: 7,
+      height: 7,
+      borderRadius: Radius.pill,
+    },
+    chipText: {
+      color: colors.text,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    addChip: {
+      borderStyle: 'dashed',
+      borderColor: colors.indigoBorder,
+      backgroundColor: colors.indigoSoft,
+    },
+    newTagRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      marginTop: 2,
+    },
+    newTagSaveBtn: {
+      backgroundColor: colors.indigo,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      borderRadius: Radius.md,
+    },
+    newTagSaveText: {
+      color: colors.white,
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    primaryBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      paddingVertical: 14,
+      borderRadius: Radius.md,
+      marginTop: 4,
+    },
+    primaryBtnText: {
+      fontSize: 15,
+      fontWeight: '700',
+    },
+  });

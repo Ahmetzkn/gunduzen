@@ -2,6 +2,10 @@ export type TaskStatus = 'pending' | 'completed' | 'partial' | 'failed' | 'postp
 
 export type TimeSlot = 'sabah' | 'ogle' | 'aksam' | 'gece' | 'esnek';
 
+export type EnergyLevel = 'low' | 'normal' | 'high';
+
+export type ThemeMode = 'obsidian' | 'paper';
+
 export type DayMood = 'harika' | 'verimli' | 'idare' | 'dagildim';
 
 export type OnboardingProfile = 'personal' | 'student' | 'worker' | 'blank';
@@ -18,6 +22,11 @@ export interface Task {
   postpone_count: number;
   template_id: number | null;
   sort_order: number;
+  duration_min: number;
+  actual_focus_min: number;
+  deep_work_bonus: number; // extra minutes beyond planned duration
+  energy_level: EnergyLevel;
+  xp_earned: number;
   created_at: string;
   updated_at: string;
 }
@@ -39,6 +48,8 @@ export interface TemplateItem {
   title: string;
   time_slot: TimeSlot;
   time_label: string | null;
+  duration_min: number;
+  energy_level: EnergyLevel;
   sort_order: number;
 }
 
@@ -76,6 +87,21 @@ export interface ReminderSetting {
   notification_id: string | null;
 }
 
+export interface QuickChip {
+  title: string;
+  duration_min: number;
+  energy_level: EnergyLevel;
+  time_slot: TimeSlot;
+  usageCount: number;
+}
+
+export interface WeeklyFreezeStatus {
+  usedThisWeek: boolean;
+  frozenDateThisWeek: string | null;
+  canFreezeYesterday: boolean;
+  yesterdayDate: string;
+}
+
 export interface DayScoreSummary {
   total: number;
   completed: number;
@@ -84,6 +110,9 @@ export interface DayScoreSummary {
   postponed: number;
   pending: number;
   rate: number;
+  totalFocusMin: number;
+  deepWorkBonusMin: number;
+  dayXp: number;
 }
 
 export interface DailyTrendPoint {
@@ -92,7 +121,8 @@ export interface DailyTrendPoint {
   rate: number;
   total: number;
   isClosed: boolean;
-  hitTarget: boolean; // rate >= 70 && total > 0
+  isFrozen: boolean;
+  hitTarget: boolean; // (rate >= 70 && total > 0) || isFrozen
 }
 
 export interface ReasonStat {
@@ -126,6 +156,14 @@ export interface AnalyticsSummary {
   overallRate: number;
   currentStreak: number;
   bestStreak: number;
+  totalXp: number;
+  disciplineXp: number;
+  awarenessXp: number;
+  totalFocusMinutes: number;
+  deepWorkMinutes: number;
+  deepWorkSessions: number;
+  bestTimeSlotLabel: string | null;
+  freezeStatus: WeeklyFreezeStatus;
   dailyTrend: DailyTrendPoint[];
   heatmap30: DailyTrendPoint[];
   heatmapHitDays: number;
@@ -154,4 +192,5 @@ export interface BackupPayload {
   daily_logs: DailyLog[];
   reason_tags: ReasonTag[];
   reminders: ReminderSetting[];
+  streak_freezes?: Array<{ date: string; created_at: string }>;
 }

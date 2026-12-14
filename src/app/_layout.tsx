@@ -7,13 +7,110 @@ import { ActivityIndicator, Platform, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { OnboardingModal } from '@/components/OnboardingModal';
-import { Palette } from '@/constants/theme';
+import { ObsidianPalette } from '@/constants/theme';
+import { AppThemeProvider, useAppTheme } from '@/context/ThemeContext';
 import { getDatabase } from '@/db/database';
 import { completeOnboarding, isOnboardingDone } from '@/db/repository';
 import { syncScheduledReminders } from '@/services/notifications';
 import { OnboardingProfile } from '@/types/models';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
+
+function AppShell({
+  showOnboarding,
+  onFinishOnboarding,
+}: {
+  showOnboarding: boolean;
+  onFinishOnboarding: (cfg: {
+    profile: OnboardingProfile;
+    closeHour: number;
+    closeMinute: number;
+  }) => Promise<void>;
+}) {
+  const { colors, isDark } = useAppTheme();
+
+  return (
+    <SafeAreaProvider>
+      <StatusBar style={isDark ? 'light' : 'dark'} />
+      <Tabs
+        screenOptions={{
+          headerShown: false,
+          tabBarStyle: {
+            backgroundColor: colors.surface,
+            borderTopColor: colors.borderSubtle,
+            borderTopWidth: 1,
+            height: Platform.OS === 'ios' ? 84 : 64,
+            paddingTop: 6,
+            paddingBottom: Platform.OS === 'ios' ? 24 : 8,
+          },
+          tabBarActiveTintColor: colors.indigo,
+          tabBarInactiveTintColor: colors.textMuted,
+          tabBarLabelStyle: {
+            fontSize: 11,
+            fontWeight: '700',
+          },
+          sceneStyle: {
+            backgroundColor: colors.bg,
+          },
+        }}>
+        <Tabs.Screen
+          name="index"
+          options={{
+            title: 'Bugün',
+            tabBarIcon: ({ focused }) => (
+              <Ionicons
+                name={focused ? 'checkmark-done-circle' : 'checkmark-done-circle-outline'}
+                size={23}
+                color={focused ? colors.indigo : colors.textMuted}
+              />
+            ),
+          }}
+        />
+        <Tabs.Screen
+          name="templates"
+          options={{
+            title: 'Şablonlar',
+            tabBarIcon: ({ focused }) => (
+              <Ionicons
+                name={focused ? 'layers' : 'layers-outline'}
+                size={22}
+                color={focused ? colors.indigo : colors.textMuted}
+              />
+            ),
+          }}
+        />
+        <Tabs.Screen
+          name="analytics"
+          options={{
+            title: 'Analiz',
+            tabBarIcon: ({ focused }) => (
+              <Ionicons
+                name={focused ? 'bar-chart' : 'bar-chart-outline'}
+                size={22}
+                color={focused ? colors.indigo : colors.textMuted}
+              />
+            ),
+          }}
+        />
+        <Tabs.Screen
+          name="reminders"
+          options={{
+            title: 'Ayarlar',
+            tabBarIcon: ({ focused }) => (
+              <Ionicons
+                name={focused ? 'settings' : 'settings-outline'}
+                size={22}
+                color={focused ? colors.indigo : colors.textMuted}
+              />
+            ),
+          }}
+        />
+      </Tabs>
+
+      <OnboardingModal visible={showOnboarding} onComplete={onFinishOnboarding} />
+    </SafeAreaProvider>
+  );
+}
 
 export default function RootLayout() {
   const [ready, setReady] = useState(false);
@@ -60,101 +157,25 @@ export default function RootLayout() {
     return (
       <View style={styles.loader}>
         <StatusBar style="light" />
-        <ActivityIndicator size="large" color={Palette.indigo} />
+        <ActivityIndicator size="large" color={ObsidianPalette.indigo} />
       </View>
     );
   }
 
   return (
-    <SafeAreaProvider>
-      <StatusBar style="light" />
-      <Tabs
-        screenOptions={{
-          headerShown: false,
-          tabBarStyle: {
-            backgroundColor: Palette.surface,
-            borderTopColor: Palette.borderSubtle,
-            borderTopWidth: 1,
-            height: Platform.OS === 'ios' ? 84 : 64,
-            paddingTop: 6,
-            paddingBottom: Platform.OS === 'ios' ? 24 : 8,
-          },
-          tabBarActiveTintColor: Palette.indigo,
-          tabBarInactiveTintColor: Palette.textMuted,
-          tabBarLabelStyle: {
-            fontSize: 11,
-            fontWeight: '700',
-          },
-          sceneStyle: {
-            backgroundColor: Palette.bg,
-          },
-        }}>
-        <Tabs.Screen
-          name="index"
-          options={{
-            title: 'Bugün',
-            tabBarIcon: ({ focused }) => (
-              <Ionicons
-                name={focused ? 'checkmark-done-circle' : 'checkmark-done-circle-outline'}
-                size={23}
-                color={focused ? Palette.indigo : Palette.textMuted}
-              />
-            ),
-          }}
-        />
-        <Tabs.Screen
-          name="templates"
-          options={{
-            title: 'Şablonlar',
-            tabBarIcon: ({ focused }) => (
-              <Ionicons
-                name={focused ? 'layers' : 'layers-outline'}
-                size={22}
-                color={focused ? Palette.indigo : Palette.textMuted}
-              />
-            ),
-          }}
-        />
-        <Tabs.Screen
-          name="analytics"
-          options={{
-            title: 'Analiz',
-            tabBarIcon: ({ focused }) => (
-              <Ionicons
-                name={focused ? 'bar-chart' : 'bar-chart-outline'}
-                size={22}
-                color={focused ? Palette.indigo : Palette.textMuted}
-              />
-            ),
-          }}
-        />
-        <Tabs.Screen
-          name="reminders"
-          options={{
-            title: 'Hatırlatıcı',
-            tabBarIcon: ({ focused }) => (
-              <Ionicons
-                name={focused ? 'notifications' : 'notifications-outline'}
-                size={22}
-                color={focused ? Palette.indigo : Palette.textMuted}
-              />
-            ),
-          }}
-        />
-      </Tabs>
-
-      <OnboardingModal
-        visible={showOnboarding}
-        onComplete={handleFinishOnboarding}
+    <AppThemeProvider>
+      <AppShell
+        showOnboarding={showOnboarding}
+        onFinishOnboarding={handleFinishOnboarding}
       />
-    </SafeAreaProvider>
+    </AppThemeProvider>
   );
 }
 
 const styles = StyleSheet.create({
   loader: {
     flex: 1,
-    backgroundColor: Palette.bg,
+    backgroundColor: ObsidianPalette.bg,
     alignItems: 'center',
     justifyContent: 'center',
   },

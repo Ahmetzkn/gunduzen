@@ -2,12 +2,18 @@
   "expo": {
     "name": "GünDüzen",
     "slug": "gunduzen",
-    "version": "1.1.0",
+    "version": "2.0.0",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/d80354c8-06f8-4e17-9ebc-cfcd7158e249"
+    },
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "gunduzen",
-    "userInterfaceStyle": "dark",
-    "backgroundColor": "#0B0D10",
+    "userInterfaceStyle": "automatic",
+    "backgroundColor": "#111216",
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.gunduzen.app"

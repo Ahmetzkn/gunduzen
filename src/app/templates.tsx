@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { useFocusEffect, useRouter } from 'expo-router';
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -17,7 +17,14 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AddTaskModal } from '@/components/AddTaskModal';
-import { Palette, Radius, Spacing, TAG_COLORS } from '@/constants/theme';
+import {
+  ENERGY_META,
+  Radius,
+  Spacing,
+  TAG_COLORS,
+  ThemePalette,
+} from '@/constants/theme';
+import { useAppTheme } from '@/context/ThemeContext';
 import {
   addTemplateItem,
   applyTemplateToDate,
@@ -27,23 +34,24 @@ import {
   getTemplatesWithItems,
   updateTemplateWeekdays,
 } from '@/db/repository';
-import { TemplateWithItems, TimeSlot } from '@/types/models';
+import { EnergyLevel, TemplateWithItems, TimeSlot } from '@/types/models';
 import { getTodayStr, TIME_SLOT_META, WEEKDAY_PILLS } from '@/utils/date';
 
 export default function TemplatesScreen() {
   const router = useRouter();
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+
   const [templates, setTemplates] = useState<TemplateWithItems[]>([]);
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
-  // Create Template Modal
   const [newTplModal, setNewTplModal] = useState(false);
   const [tplName, setTplName] = useState('');
   const [tplDesc, setTplDesc] = useState('');
   const [tplColor, setTplColor] = useState(TAG_COLORS[0]);
   const [tplWeekdays, setTplWeekdays] = useState<number[]>([1, 2, 3, 4, 5]);
 
-  // Add Item to Template Modal
   const [addItemForTplId, setAddItemForTplId] = useState<number | null>(null);
 
   const showToast = useCallback((msg: string) => {
@@ -144,6 +152,8 @@ export default function TemplatesScreen() {
     title: string;
     time_slot: TimeSlot;
     time_label: string | null;
+    duration_min: number;
+    energy_level: EnergyLevel;
   }) => {
     if (addItemForTplId === null) return;
     await addTemplateItem({
@@ -151,6 +161,8 @@ export default function TemplatesScreen() {
       title: data.title,
       time_slot: data.time_slot,
       time_label: data.time_label,
+      duration_min: data.duration_min,
+      energy_level: data.energy_level,
     });
     setAddItemForTplId(null);
     await loadTemplates();
@@ -163,7 +175,6 @@ export default function TemplatesScreen() {
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
-      {/* Header */}
       <View style={styles.header}>
         <View>
           <Text style={styles.title}>Rutin Şablonları</Text>
@@ -174,7 +185,7 @@ export default function TemplatesScreen() {
         <Pressable
           onPress={() => setNewTplModal(true)}
           style={({ pressed }) => [styles.newBtn, pressed && { opacity: 0.85 }]}>
-          <Ionicons name="add" size={18} color={Palette.white} />
+          <Ionicons name="add" size={18} color={colors.white} />
           <Text style={styles.newBtnText}>Yeni</Text>
         </Pressable>
       </View>
@@ -184,7 +195,7 @@ export default function TemplatesScreen() {
         showsVerticalScrollIndicator={false}>
         {templates.length === 0 ? (
           <View style={styles.emptyBox}>
-            <Ionicons name="layers-outline" size={32} color={Palette.textMuted} />
+            <Ionicons name="layers-outline" size={32} color={colors.textMuted} />
             <Text style={styles.emptyTitle}>Henüz şablon yok</Text>
             <Text style={styles.emptySub}>
               Hafta içi, ders günü veya hafta sonu için kendi şablonlarını oluşturabilirsin.
@@ -212,11 +223,10 @@ export default function TemplatesScreen() {
                   <Ionicons
                     name={isExpanded ? 'chevron-up' : 'chevron-down'}
                     size={20}
-                    color={Palette.textSecondary}
+                    color={colors.textSecondary}
                   />
                 </Pressable>
 
-                {/* Assigned Weekdays Selector */}
                 <View style={styles.weekdaySection}>
                   <Text style={styles.weekdayLabel}>ÖNERİLECEĞİ GÜNLER</Text>
                   <View style={styles.weekdayRow}>
@@ -236,7 +246,7 @@ export default function TemplatesScreen() {
                           <Text
                             style={[
                               styles.dayPillText,
-                              active && { color: Palette.text, fontWeight: '800' },
+                              active && { color: colors.text, fontWeight: '800' },
                             ]}>
                             {wp.short}
                           </Text>
@@ -246,7 +256,6 @@ export default function TemplatesScreen() {
                   </View>
                 </View>
 
-                {/* Primary 1-Tap Transfer CTA */}
                 <View style={styles.cardActions}>
                   <Pressable
                     onPress={() => handleApplyToToday(tpl)}
@@ -267,7 +276,7 @@ export default function TemplatesScreen() {
                   <Pressable
                     onPress={() => setAddItemForTplId(tpl.id)}
                     style={styles.secondaryBtn}>
-                    <Ionicons name="add" size={16} color={Palette.text} />
+                    <Ionicons name="add" size={16} color={colors.text} />
                     <Text style={styles.secondaryBtnText}>Madde Ekle</Text>
                   </Pressable>
 
@@ -275,11 +284,10 @@ export default function TemplatesScreen() {
                     onPress={() => handleDeleteTemplate(tpl)}
                     style={styles.deleteTplBtn}
                     accessibilityLabel="Şablonu sil">
-                    <Ionicons name="trash-outline" size={16} color={Palette.textMuted} />
+                    <Ionicons name="trash-outline" size={16} color={colors.textMuted} />
                   </Pressable>
                 </View>
 
-                {/* Expanded Items List */}
                 {isExpanded && (
                   <View style={styles.itemsList}>
                     {tpl.items.length === 0 ? (
@@ -287,29 +295,33 @@ export default function TemplatesScreen() {
                         Bu şablonda henüz madde yok. Yukarıdan “Madde Ekle”ye dokun.
                       </Text>
                     ) : (
-                      tpl.items.map((item) => (
-                        <View key={item.id} style={styles.itemRow}>
-                          <View style={styles.itemSlotPill}>
-                            <Text style={styles.itemSlotText}>
-                              {TIME_SLOT_META[item.time_slot]?.label ?? 'Gün İçi'}
-                              {item.time_label ? ` ${item.time_label}` : ''}
+                      tpl.items.map((item) => {
+                        const energy = ENERGY_META[item.energy_level ?? 'normal'];
+                        return (
+                          <View key={item.id} style={styles.itemRow}>
+                            <View style={styles.itemSlotPill}>
+                              <Text style={styles.itemSlotText}>
+                                {TIME_SLOT_META[item.time_slot]?.label ?? 'Gün İçi'} ·{' '}
+                                {item.duration_min || 30}dk
+                              </Text>
+                            </View>
+                            <Text style={styles.itemTitle} numberOfLines={2}>
+                              {item.energy_level !== 'normal' ? `${energy.emoji} ` : ''}
+                              {item.title}
                             </Text>
+                            <Pressable
+                              onPress={() => handleDeleteItem(item.id)}
+                              hitSlop={8}
+                              style={styles.itemDelBtn}>
+                              <Ionicons
+                                name="close-circle-outline"
+                                size={18}
+                                color={colors.textMuted}
+                              />
+                            </Pressable>
                           </View>
-                          <Text style={styles.itemTitle} numberOfLines={2}>
-                            {item.title}
-                          </Text>
-                          <Pressable
-                            onPress={() => handleDeleteItem(item.id)}
-                            hitSlop={8}
-                            style={styles.itemDelBtn}>
-                            <Ionicons
-                              name="close-circle-outline"
-                              size={18}
-                              color={Palette.textMuted}
-                            />
-                          </Pressable>
-                        </View>
-                      ))
+                        );
+                      })
                     )}
                   </View>
                 )}
@@ -325,7 +337,6 @@ export default function TemplatesScreen() {
         </View>
       )}
 
-      {/* Create Template Modal */}
       <Modal
         visible={newTplModal}
         transparent
@@ -344,7 +355,7 @@ export default function TemplatesScreen() {
               value={tplName}
               onChangeText={setTplName}
               placeholder="Örn: Sınav Haftası Günü"
-              placeholderTextColor={Palette.textMuted}
+              placeholderTextColor={colors.textMuted}
               style={styles.input}
               autoFocus
               maxLength={45}
@@ -355,7 +366,7 @@ export default function TemplatesScreen() {
               value={tplDesc}
               onChangeText={setTplDesc}
               placeholder="Hangi günler için kullanacaksın?"
-              placeholderTextColor={Palette.textMuted}
+              placeholderTextColor={colors.textMuted}
               style={styles.input}
               maxLength={90}
             />
@@ -378,7 +389,7 @@ export default function TemplatesScreen() {
                     <Text
                       style={[
                         styles.dayPillText,
-                        active && { color: Palette.text, fontWeight: '800' },
+                        active && { color: colors.text, fontWeight: '800' },
                       ]}>
                       {wp.short}
                     </Text>
@@ -412,7 +423,6 @@ export default function TemplatesScreen() {
         </KeyboardAvoidingView>
       </Modal>
 
-      {/* Add Template Item Modal */}
       <AddTaskModal
         visible={addItemForTplId !== null}
         heading="Şablona Görev Ekle"
@@ -424,311 +434,312 @@ export default function TemplatesScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: Palette.bg,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: Spacing.lg,
-    paddingTop: Spacing.sm,
-    paddingBottom: Spacing.md,
-  },
-  title: {
-    color: Palette.text,
-    fontSize: 23,
-    fontWeight: '800',
-  },
-  subtitle: {
-    color: Palette.textSecondary,
-    fontSize: 12,
-    marginTop: 2,
-  },
-  newBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: Palette.indigo,
-    paddingHorizontal: 13,
-    paddingVertical: 9,
-    borderRadius: Radius.md,
-  },
-  newBtnText: {
-    color: Palette.white,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  scrollContent: {
-    paddingHorizontal: Spacing.lg,
-    paddingBottom: 40,
-    gap: 14,
-  },
-  emptyBox: {
-    backgroundColor: Palette.surface,
-    borderWidth: 1,
-    borderColor: Palette.border,
-    borderRadius: Radius.xl,
-    padding: Spacing.xxl,
-    alignItems: 'center',
-    gap: 8,
-  },
-  emptyTitle: {
-    color: Palette.text,
-    fontSize: 17,
-    fontWeight: '700',
-  },
-  emptySub: {
-    color: Palette.textSecondary,
-    fontSize: 13,
-    textAlign: 'center',
-  },
-  card: {
-    backgroundColor: Palette.surface,
-    borderRadius: Radius.xl,
-    borderWidth: 1,
-    borderColor: Palette.border,
-    padding: Spacing.lg,
-    gap: 12,
-  },
-  cardHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  colorBar: {
-    width: 5,
-    alignSelf: 'stretch',
-    borderRadius: Radius.pill,
-  },
-  tplName: {
-    color: Palette.text,
-    fontSize: 17,
-    fontWeight: '700',
-  },
-  tplDesc: {
-    color: Palette.textSecondary,
-    fontSize: 12,
-    marginTop: 2,
-    lineHeight: 17,
-  },
-  tplCount: {
-    color: Palette.textMuted,
-    fontSize: 11,
-    fontWeight: '700',
-    marginTop: 4,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-  },
-  weekdaySection: {
-    gap: 6,
-  },
-  weekdayLabel: {
-    color: Palette.textMuted,
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 0.7,
-  },
-  weekdayRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 5,
-  },
-  dayPill: {
-    flex: 1,
-    alignItems: 'center',
-    paddingVertical: 7,
-    borderRadius: Radius.sm,
-    backgroundColor: Palette.bg,
-    borderWidth: 1,
-    borderColor: Palette.borderSubtle,
-  },
-  dayPillText: {
-    color: Palette.textMuted,
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  cardActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  applyBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 10,
-    borderRadius: Radius.md,
-    borderWidth: 1,
-  },
-  applyBtnText: {
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  secondaryBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: Palette.surfaceElevated,
-    borderWidth: 1,
-    borderColor: Palette.border,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: Radius.md,
-  },
-  secondaryBtnText: {
-    color: Palette.text,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  deleteTplBtn: {
-    width: 38,
-    height: 38,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: Radius.md,
-    backgroundColor: Palette.surfaceElevated,
-    borderWidth: 1,
-    borderColor: Palette.borderSubtle,
-  },
-  itemsList: {
-    borderTopWidth: 1,
-    borderTopColor: Palette.borderSubtle,
-    paddingTop: 10,
-    gap: 8,
-  },
-  noItemsText: {
-    color: Palette.textMuted,
-    fontSize: 12,
-    fontStyle: 'italic',
-  },
-  itemRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: Palette.bg,
-    borderWidth: 1,
-    borderColor: Palette.borderSubtle,
-    borderRadius: Radius.md,
-    paddingHorizontal: 10,
-    paddingVertical: 9,
-  },
-  itemSlotPill: {
-    backgroundColor: Palette.surfaceElevated,
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: Radius.sm,
-  },
-  itemSlotText: {
-    color: Palette.textSecondary,
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  itemTitle: {
-    flex: 1,
-    color: Palette.text,
-    fontSize: 13,
-    fontWeight: '500',
-  },
-  itemDelBtn: {
-    padding: 2,
-  },
-  toast: {
-    position: 'absolute',
-    bottom: 24,
-    alignSelf: 'center',
-    backgroundColor: Palette.surfaceElevated,
-    borderWidth: 1,
-    borderColor: Palette.border,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: Radius.pill,
-  },
-  toastText: {
-    color: Palette.text,
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  backdrop: {
-    flex: 1,
-    backgroundColor: Palette.overlay,
-    justifyContent: 'flex-end',
-  },
-  dismissArea: {
-    flex: 1,
-  },
-  sheet: {
-    backgroundColor: Palette.surface,
-    borderTopLeftRadius: Radius.xl,
-    borderTopRightRadius: Radius.xl,
-    borderTopWidth: 1,
-    borderColor: Palette.border,
-    paddingHorizontal: Spacing.xl,
-    paddingTop: 10,
-    paddingBottom: 28,
-  },
-  handle: {
-    width: 40,
-    height: 4,
-    borderRadius: Radius.pill,
-    backgroundColor: Palette.border,
-    alignSelf: 'center',
-    marginBottom: 14,
-  },
-  sheetTitle: {
-    color: Palette.text,
-    fontSize: 19,
-    fontWeight: '700',
-    marginBottom: 12,
-  },
-  label: {
-    color: Palette.textSecondary,
-    fontSize: 12,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-    letterSpacing: 0.6,
-    marginTop: 10,
-    marginBottom: 6,
-  },
-  input: {
-    backgroundColor: Palette.bg,
-    borderWidth: 1,
-    borderColor: Palette.border,
-    borderRadius: Radius.md,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    color: Palette.text,
-    fontSize: 14,
-  },
-  colorRow: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 4,
-    marginBottom: 14,
-  },
-  colorCircle: {
-    width: 28,
-    height: 28,
-    borderRadius: Radius.pill,
-  },
-  colorCircleSelected: {
-    borderWidth: 3,
-    borderColor: Palette.white,
-  },
-  createBtn: {
-    backgroundColor: Palette.indigo,
-    paddingVertical: 14,
-    borderRadius: Radius.md,
-    alignItems: 'center',
-    marginTop: 4,
-  },
-  createBtnText: {
-    color: Palette.white,
-    fontSize: 15,
-    fontWeight: '700',
-  },
-});
+const makeStyles = (colors: ThemePalette) =>
+  StyleSheet.create({
+    safeArea: {
+      flex: 1,
+      backgroundColor: colors.bg,
+    },
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: Spacing.lg,
+      paddingTop: Spacing.sm,
+      paddingBottom: Spacing.md,
+    },
+    title: {
+      color: colors.text,
+      fontSize: 23,
+      fontWeight: '800',
+    },
+    subtitle: {
+      color: colors.textSecondary,
+      fontSize: 12,
+      marginTop: 2,
+    },
+    newBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      backgroundColor: colors.indigo,
+      paddingHorizontal: 13,
+      paddingVertical: 9,
+      borderRadius: Radius.md,
+    },
+    newBtnText: {
+      color: colors.white,
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    scrollContent: {
+      paddingHorizontal: Spacing.lg,
+      paddingBottom: 40,
+      gap: 14,
+    },
+    emptyBox: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: Radius.xl,
+      padding: Spacing.xxl,
+      alignItems: 'center',
+      gap: 8,
+    },
+    emptyTitle: {
+      color: colors.text,
+      fontSize: 17,
+      fontWeight: '700',
+    },
+    emptySub: {
+      color: colors.textSecondary,
+      fontSize: 13,
+      textAlign: 'center',
+    },
+    card: {
+      backgroundColor: colors.surface,
+      borderRadius: Radius.xl,
+      borderWidth: 1,
+      borderColor: colors.border,
+      padding: Spacing.lg,
+      gap: 12,
+    },
+    cardHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+    },
+    colorBar: {
+      width: 5,
+      alignSelf: 'stretch',
+      borderRadius: Radius.pill,
+    },
+    tplName: {
+      color: colors.text,
+      fontSize: 17,
+      fontWeight: '700',
+    },
+    tplDesc: {
+      color: colors.textSecondary,
+      fontSize: 12,
+      marginTop: 2,
+      lineHeight: 17,
+    },
+    tplCount: {
+      color: colors.textMuted,
+      fontSize: 11,
+      fontWeight: '700',
+      marginTop: 4,
+      textTransform: 'uppercase',
+      letterSpacing: 0.5,
+    },
+    weekdaySection: {
+      gap: 6,
+    },
+    weekdayLabel: {
+      color: colors.textMuted,
+      fontSize: 10,
+      fontWeight: '800',
+      letterSpacing: 0.7,
+    },
+    weekdayRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      gap: 5,
+    },
+    dayPill: {
+      flex: 1,
+      alignItems: 'center',
+      paddingVertical: 7,
+      borderRadius: Radius.sm,
+      backgroundColor: colors.bg,
+      borderWidth: 1,
+      borderColor: colors.borderSubtle,
+    },
+    dayPillText: {
+      color: colors.textMuted,
+      fontSize: 11,
+      fontWeight: '600',
+    },
+    cardActions: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    applyBtn: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      paddingVertical: 10,
+      borderRadius: Radius.md,
+      borderWidth: 1,
+    },
+    applyBtnText: {
+      fontSize: 13,
+      fontWeight: '800',
+    },
+    secondaryBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: 1,
+      borderColor: colors.border,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      borderRadius: Radius.md,
+    },
+    secondaryBtnText: {
+      color: colors.text,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    deleteTplBtn: {
+      width: 38,
+      height: 38,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: Radius.md,
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: 1,
+      borderColor: colors.borderSubtle,
+    },
+    itemsList: {
+      borderTopWidth: 1,
+      borderTopColor: colors.borderSubtle,
+      paddingTop: 10,
+      gap: 8,
+    },
+    noItemsText: {
+      color: colors.textMuted,
+      fontSize: 12,
+      fontStyle: 'italic',
+    },
+    itemRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      backgroundColor: colors.bg,
+      borderWidth: 1,
+      borderColor: colors.borderSubtle,
+      borderRadius: Radius.md,
+      paddingHorizontal: 10,
+      paddingVertical: 9,
+    },
+    itemSlotPill: {
+      backgroundColor: colors.surfaceElevated,
+      paddingHorizontal: 7,
+      paddingVertical: 3,
+      borderRadius: Radius.sm,
+    },
+    itemSlotText: {
+      color: colors.textSecondary,
+      fontSize: 10,
+      fontWeight: '700',
+    },
+    itemTitle: {
+      flex: 1,
+      color: colors.text,
+      fontSize: 13,
+      fontWeight: '500',
+    },
+    itemDelBtn: {
+      padding: 2,
+    },
+    toast: {
+      position: 'absolute',
+      bottom: 24,
+      alignSelf: 'center',
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: 1,
+      borderColor: colors.border,
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      borderRadius: Radius.pill,
+    },
+    toastText: {
+      color: colors.text,
+      fontSize: 13,
+      fontWeight: '600',
+    },
+    backdrop: {
+      flex: 1,
+      backgroundColor: colors.overlay,
+      justifyContent: 'flex-end',
+    },
+    dismissArea: {
+      flex: 1,
+    },
+    sheet: {
+      backgroundColor: colors.surface,
+      borderTopLeftRadius: Radius.xl,
+      borderTopRightRadius: Radius.xl,
+      borderTopWidth: 1,
+      borderColor: colors.border,
+      paddingHorizontal: Spacing.xl,
+      paddingTop: 10,
+      paddingBottom: 28,
+    },
+    handle: {
+      width: 40,
+      height: 4,
+      borderRadius: Radius.pill,
+      backgroundColor: colors.border,
+      alignSelf: 'center',
+      marginBottom: 14,
+    },
+    sheetTitle: {
+      color: colors.text,
+      fontSize: 19,
+      fontWeight: '700',
+      marginBottom: 12,
+    },
+    label: {
+      color: colors.textSecondary,
+      fontSize: 12,
+      fontWeight: '700',
+      textTransform: 'uppercase',
+      letterSpacing: 0.6,
+      marginTop: 10,
+      marginBottom: 6,
+    },
+    input: {
+      backgroundColor: colors.bg,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: Radius.md,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      color: colors.text,
+      fontSize: 14,
+    },
+    colorRow: {
+      flexDirection: 'row',
+      gap: 10,
+      marginTop: 4,
+      marginBottom: 14,
+    },
+    colorCircle: {
+      width: 28,
+      height: 28,
+      borderRadius: Radius.pill,
+    },
+    colorCircleSelected: {
+      borderWidth: 3,
+      borderColor: colors.text,
+    },
+    createBtn: {
+      backgroundColor: colors.indigo,
+      paddingVertical: 14,
+      borderRadius: Radius.md,
+      alignItems: 'center',
+      marginTop: 4,
+    },
+    createBtnText: {
+      color: colors.white,
+      fontSize: 15,
+      fontWeight: '700',
+    },
+  });

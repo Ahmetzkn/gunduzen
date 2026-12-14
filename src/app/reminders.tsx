@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { useFocusEffect } from 'expo-router';
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -19,7 +19,8 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { OnboardingModal } from '@/components/OnboardingModal';
-import { Palette, Radius, Spacing, TAG_COLORS } from '@/constants/theme';
+import { Radius, Spacing, TAG_COLORS, ThemePalette } from '@/constants/theme';
+import { useAppTheme } from '@/context/ThemeContext';
 import {
   addReasonTag,
   addReminder,
@@ -27,9 +28,12 @@ import {
   deleteReasonTag,
   deleteReminder,
   exportBackupJson,
+  exportTasksCsv,
+  getDailyFocusQuota,
   getReasonTags,
   getReminders,
   importBackupJson,
+  setDailyFocusQuota,
   updateReminder,
 } from '@/db/repository';
 import {
@@ -39,12 +43,17 @@ import {
 import { OnboardingProfile, ReasonTag, ReminderSetting } from '@/types/models';
 import { formatTime } from '@/utils/date';
 
+const QUOTA_PRESETS = [60, 90, 120, 150, 180];
+
 export default function RemindersScreen() {
+  const { mode, colors, changeTheme } = useAppTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+
   const [reminders, setReminders] = useState<ReminderSetting[]>([]);
   const [reasonTags, setReasonTags] = useState<ReasonTag[]>([]);
+  const [quotaMin, setQuotaMin] = useState<number>(120);
   const [toast, setToast] = useState<string | null>(null);
 
-  // Add/Edit Reminder Modal
   const [remModal, setRemModal] = useState(false);
   const [editingRem, setEditingRem] = useState<ReminderSetting | null>(null);
   const [remTitle, setRemTitle] = useState('');
@@ -52,15 +61,11 @@ export default function RemindersScreen() {
   const [remHour, setRemHour] = useState(21);
   const [remMinute, setRemMinute] = useState(0);
 
-  // Add Reason Tag inline
   const [newTagLabel, setNewTagLabel] = useState('');
   const [newTagColor, setNewTagColor] = useState(TAG_COLORS[0]);
 
-  // JSON Backup Restore Modal
   const [restoreModal, setRestoreModal] = useState(false);
   const [restoreText, setRestoreText] = useState('');
-
-  // Re-open Onboarding preview
   const [onboardingPreview, setOnboardingPreview] = useState(false);
 
   const showToast = useCallback((msg: string) => {
@@ -71,9 +76,14 @@ export default function RemindersScreen() {
   }, []);
 
   const loadAll = useCallback(async () => {
-    const [rems, tags] = await Promise.all([getReminders(), getReasonTags()]);
+    const [rems, tags, quota] = await Promise.all([
+      getReminders(),
+      getReasonTags(),
+      getDailyFocusQuota(),
+    ]);
     setReminders(rems);
     setReasonTags(tags);
+    setQuotaMin(quota);
   }, []);
 
   useFocusEffect(
@@ -81,6 +91,13 @@ export default function RemindersScreen() {
       loadAll();
     }, [loadAll])
   );
+
+  const handleSelectQuota = async (mins: number) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    setQuotaMin(mins);
+    await setDailyFocusQuota(mins);
+    showToast(`Günlük odak kotası: ${mins} dk`);
+  };
 
   const syncAndNotify = async (successText?: string) => {
     const res = await syncScheduledReminders();
@@ -197,11 +214,23 @@ export default function RemindersScreen() {
     try {
       const json = await exportBackupJson();
       await Share.share({
-        title: 'GünDüzen Veri Yedeği',
+        title: 'GünDüzen Veri Yedeği (JSON)',
         message: json,
       });
     } catch {
       Alert.alert('Yedekleme Hatası', 'Yedek paylaşılırken bir sorun oluştu.');
+    }
+  };
+
+  const handleExportCsv = async () => {
+    try {
+      const csv = await exportTasksCsv();
+      await Share.share({
+        title: 'GünDüzen Görev Analiz Tablosu (CSV)',
+        message: csv,
+      });
+    } catch {
+      Alert.alert('CSV Hatası', 'CSV dışa aktarılırken bir sorun oluştu.');
     }
   };
 
@@ -261,20 +290,91 @@ export default function RemindersScreen() {
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <View style={styles.header}>
         <View>
-          <Text style={styles.title}>Hatırlatıcı & Ayarlar</Text>
-          <Text style={styles.subtitle}>Bildirimler, sebep çipleri ve yedekleme</Text>
+          <Text style={styles.title}>Ayarlar & Bildirim</Text>
+          <Text style={styles.subtitle}>Tema, odak kotası, hatırlatıcı ve yedekleme</Text>
         </View>
         <Pressable
           onPress={openAddModal}
           style={({ pressed }) => [styles.addBtn, pressed && { opacity: 0.85 }]}>
-          <Ionicons name="add" size={18} color={Palette.white} />
-          <Text style={styles.addBtnText}>Ekle</Text>
+          <Ionicons name="add" size={18} color={colors.white} />
+          <Text style={styles.addBtnText}>Alarm</Text>
         </Pressable>
       </View>
 
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}>
+        {/* Theme Selector (Obsidian Focus vs Warm Paper) */}
+        <View style={styles.tagSectionCard}>
+          <Text style={styles.sectionHeading}>Tema & Görünüm</Text>
+          <Text style={styles.sectionSub}>
+            Zen Odak Sayacı her iki temada da gözü yormayan tam siyah modda açılır.
+          </Text>
+
+          <View style={styles.themeRow}>
+            <Pressable
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                changeTheme('obsidian');
+              }}
+              style={[
+                styles.themeCard,
+                { backgroundColor: '#111216', borderColor: mode === 'obsidian' ? colors.indigo : '#272A34' },
+              ]}>
+              <Text style={styles.themeEmoji}>🌑</Text>
+              <Text style={[styles.themeTitle, { color: '#F3F5F8' }]}>
+                Obsidian Focus
+              </Text>
+              <Text style={[styles.themeSub, { color: '#9CA6B8' }]}>
+                OLED dostu antrasit
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                changeTheme('paper');
+              }}
+              style={[
+                styles.themeCard,
+                { backgroundColor: '#F8F7F4', borderColor: mode === 'paper' ? colors.indigo : '#E4DFD5' },
+              ]}>
+              <Text style={styles.themeEmoji}>📄</Text>
+              <Text style={[styles.themeTitle, { color: '#1E293B' }]}>Warm Paper</Text>
+              <Text style={[styles.themeSub, { color: '#526075' }]}>
+                Sıcak defter hissi
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+
+        {/* Daily Focus Quota Selector */}
+        <View style={styles.tagSectionCard}>
+          <Text style={styles.sectionHeading}>Günlük Odak Kotası</Text>
+          <Text style={styles.sectionSub}>
+            Bu süreye ulaştığında kalan görevleri suçluluk duymadan yarına kaydırabilirsin.
+          </Text>
+          <View style={styles.quotaRow}>
+            {QUOTA_PRESETS.map((mins) => {
+              const selected = quotaMin === mins;
+              return (
+                <Pressable
+                  key={mins}
+                  onPress={() => handleSelectQuota(mins)}
+                  style={[styles.quotaPill, selected && styles.quotaPillSelected]}>
+                  <Text
+                    style={[
+                      styles.quotaPillText,
+                      selected && { color: colors.white, fontWeight: '800' },
+                    ]}>
+                    {mins} dk
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
         {/* Reminders List */}
         <View style={styles.section}>
           {reminders.map((rem) => (
@@ -284,7 +384,7 @@ export default function RemindersScreen() {
               style={styles.remCard}>
               <View style={styles.remTopRow}>
                 <View style={styles.timeBadge}>
-                  <Ionicons name="alarm-outline" size={15} color={Palette.indigo} />
+                  <Ionicons name="alarm-outline" size={15} color={colors.indigo} />
                   <Text style={styles.timeBadgeText}>
                     {formatTime(rem.hour, rem.minute)}
                   </Text>
@@ -295,13 +395,13 @@ export default function RemindersScreen() {
                     onPress={() => handleDeleteReminder(rem)}
                     hitSlop={8}
                     style={{ padding: 4 }}>
-                    <Ionicons name="trash-outline" size={16} color={Palette.textMuted} />
+                    <Ionicons name="trash-outline" size={16} color={colors.textMuted} />
                   </Pressable>
                   <Switch
                     value={rem.enabled === 1}
                     onValueChange={(v) => handleToggleReminder(rem, v)}
-                    trackColor={{ false: Palette.surfaceElevated, true: Palette.indigo }}
-                    thumbColor={Palette.white}
+                    trackColor={{ false: colors.surfaceElevated, true: colors.indigo }}
+                    thumbColor={colors.white}
                   />
                 </View>
               </View>
@@ -315,17 +415,16 @@ export default function RemindersScreen() {
           <Pressable
             onPress={handleTestNotification}
             style={({ pressed }) => [styles.testBtn, pressed && { opacity: 0.8 }]}>
-            <Ionicons name="notifications-outline" size={17} color={Palette.indigo} />
+            <Ionicons name="notifications-outline" size={17} color={colors.indigo} />
             <Text style={styles.testBtnText}>Test Bildirimi Gönder (2 sn)</Text>
           </Pressable>
         </View>
 
         {/* Custom Reason Tags Manager */}
         <View style={styles.tagSectionCard}>
-          <Text style={styles.sectionHeading}>Sebep Etiketlerim (Bahane Çipleri)</Text>
+          <Text style={styles.sectionHeading}>Özel Sebep Etiketlerim</Text>
           <Text style={styles.sectionSub}>
-            “Yapmadım” dediğinde karşına tek dokunuşta çıkan etiketleri buradan
-            kişiselleştirebilirsin.
+            4 ana görsel bahane kartının yanında ekstra etiketlerini buradan yönetebilirsin.
           </Text>
 
           <View style={styles.tagList}>
@@ -336,7 +435,7 @@ export default function RemindersScreen() {
                 <View style={[styles.tagDot, { backgroundColor: tag.color }]} />
                 <Text style={styles.tagLabel}>{tag.label}</Text>
                 <Pressable onPress={() => handleDeleteTag(tag)} hitSlop={6}>
-                  <Ionicons name="close" size={14} color={Palette.textMuted} />
+                  <Ionicons name="close" size={14} color={colors.textMuted} />
                 </Pressable>
               </View>
             ))}
@@ -347,7 +446,7 @@ export default function RemindersScreen() {
               value={newTagLabel}
               onChangeText={setNewTagLabel}
               placeholder="Yeni sebep etiketi yaz..."
-              placeholderTextColor={Palette.textMuted}
+              placeholderTextColor={colors.textMuted}
               style={styles.tagInput}
               maxLength={40}
               onSubmitEditing={handleAddReasonTag}
@@ -375,40 +474,58 @@ export default function RemindersScreen() {
           </View>
         </View>
 
-        {/* JSON Backup & Onboarding Card */}
+        {/* JSON / CSV Backup & Onboarding Card */}
         <View style={styles.tagSectionCard}>
-          <Text style={styles.sectionHeading}>Veri Yedekleme & Kurulum</Text>
+          <Text style={styles.sectionHeading}>Veri Yedekleme & Dışa Aktarım</Text>
           <Text style={styles.sectionSub}>
-            Tüm verilerin sadece telefonunda saklanır. Telefon değiştirmeden önce JSON
-            yedeğini Drive, Notlar veya WhatsApp&apos;a kaydedebilirsin.
+            JSON ile tam yedek alabilir, CSV ile görev verilerini Excel veya Python&apos;da
+            inceleyebilirsin.
           </Text>
 
           <View style={styles.backupRow}>
             <Pressable
               onPress={handleExportBackup}
-              style={({ pressed }) => [styles.backupBtnPrimary, pressed && { opacity: 0.8 }]}>
-              <Ionicons name="share-outline" size={16} color={Palette.emerald} />
-              <Text style={[styles.backupBtnText, { color: Palette.emerald }]}>
-                Yedeği Dışa Aktar
+              style={({ pressed }) => [
+                styles.backupBtnPrimary,
+                pressed && { opacity: 0.8 },
+              ]}>
+              <Ionicons name="share-outline" size={16} color={colors.emerald} />
+              <Text style={[styles.backupBtnText, { color: colors.emerald }]}>
+                JSON Yedek
               </Text>
             </Pressable>
 
             <Pressable
-              onPress={() => setRestoreModal(true)}
-              style={({ pressed }) => [styles.backupBtnSecondary, pressed && { opacity: 0.8 }]}>
-              <Ionicons name="download-outline" size={16} color={Palette.text} />
-              <Text style={styles.backupBtnText}>Geri Yükle</Text>
+              onPress={handleExportCsv}
+              style={({ pressed }) => [
+                styles.backupBtnIndigo,
+                pressed && { opacity: 0.8 },
+              ]}>
+              <Ionicons name="document-text-outline" size={16} color={colors.indigo} />
+              <Text style={[styles.backupBtnText, { color: colors.indigo }]}>
+                CSV Çıktı
+              </Text>
             </Pressable>
           </View>
 
           <Pressable
+            onPress={() => setRestoreModal(true)}
+            style={({ pressed }) => [
+              styles.backupBtnSecondary,
+              pressed && { opacity: 0.8 },
+            ]}>
+            <Ionicons name="download-outline" size={16} color={colors.text} />
+            <Text style={styles.backupBtnText}>JSON Yedekten Geri Yükle</Text>
+          </Pressable>
+
+          <Pressable
             onPress={() => setOnboardingPreview(true)}
             style={({ pressed }) => [styles.wizardRow, pressed && { opacity: 0.8 }]}>
-            <Ionicons name="sparkles-outline" size={16} color={Palette.violet} />
+            <Ionicons name="sparkles-outline" size={16} color={colors.violet} />
             <Text style={styles.wizardRowText}>
               Kurulum Sihirbazını &amp; Hazır Profilleri Aç
             </Text>
-            <Ionicons name="chevron-forward" size={16} color={Palette.textMuted} />
+            <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
           </Pressable>
         </View>
       </ScrollView>
@@ -438,11 +555,11 @@ export default function RemindersScreen() {
             <View style={styles.timePickerRow}>
               <View style={styles.stepperCol}>
                 <Pressable onPress={() => adjustHour(1)} style={styles.stepBtn}>
-                  <Ionicons name="chevron-up" size={20} color={Palette.text} />
+                  <Ionicons name="chevron-up" size={20} color={colors.text} />
                 </Pressable>
                 <Text style={styles.stepVal}>{String(remHour).padStart(2, '0')}</Text>
                 <Pressable onPress={() => adjustHour(-1)} style={styles.stepBtn}>
-                  <Ionicons name="chevron-down" size={20} color={Palette.text} />
+                  <Ionicons name="chevron-down" size={20} color={colors.text} />
                 </Pressable>
               </View>
 
@@ -450,11 +567,11 @@ export default function RemindersScreen() {
 
               <View style={styles.stepperCol}>
                 <Pressable onPress={() => adjustMinute(5)} style={styles.stepBtn}>
-                  <Ionicons name="chevron-up" size={20} color={Palette.text} />
+                  <Ionicons name="chevron-up" size={20} color={colors.text} />
                 </Pressable>
                 <Text style={styles.stepVal}>{String(remMinute).padStart(2, '0')}</Text>
                 <Pressable onPress={() => adjustMinute(-5)} style={styles.stepBtn}>
-                  <Ionicons name="chevron-down" size={20} color={Palette.text} />
+                  <Ionicons name="chevron-down" size={20} color={colors.text} />
                 </Pressable>
               </View>
             </View>
@@ -464,7 +581,7 @@ export default function RemindersScreen() {
               value={remTitle}
               onChangeText={setRemTitle}
               placeholder="Örn: Yurda Dönüş / Geçiş Anı"
-              placeholderTextColor={Palette.textMuted}
+              placeholderTextColor={colors.textMuted}
               style={styles.input}
               maxLength={50}
             />
@@ -474,7 +591,7 @@ export default function RemindersScreen() {
               value={remBody}
               onChangeText={setRemBody}
               placeholder="Kendine ne hatırlatmak istersin?"
-              placeholderTextColor={Palette.textMuted}
+              placeholderTextColor={colors.textMuted}
               style={[styles.input, { minHeight: 64, textAlignVertical: 'top' }]}
               multiline
               maxLength={140}
@@ -513,8 +630,8 @@ export default function RemindersScreen() {
             <TextInput
               value={restoreText}
               onChangeText={setRestoreText}
-              placeholder='{"app": "gunduzen", "version": 1, ...}'
-              placeholderTextColor={Palette.textMuted}
+              placeholder='{"app": "gunduzen", "version": 2, ...}'
+              placeholderTextColor={colors.textMuted}
               style={[
                 styles.input,
                 { minHeight: 130, textAlignVertical: 'top', marginTop: 12 },
@@ -534,7 +651,6 @@ export default function RemindersScreen() {
         </KeyboardAvoidingView>
       </Modal>
 
-      {/* Re-open Onboarding Wizard */}
       <OnboardingModal
         visible={onboardingPreview}
         allowSkip
@@ -545,363 +661,420 @@ export default function RemindersScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: Palette.bg,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: Spacing.lg,
-    paddingTop: Spacing.sm,
-    paddingBottom: Spacing.md,
-  },
-  title: {
-    color: Palette.text,
-    fontSize: 23,
-    fontWeight: '800',
-  },
-  subtitle: {
-    color: Palette.textSecondary,
-    fontSize: 12,
-    marginTop: 2,
-  },
-  addBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: Palette.indigo,
-    paddingHorizontal: 13,
-    paddingVertical: 9,
-    borderRadius: Radius.md,
-  },
-  addBtnText: {
-    color: Palette.white,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  scrollContent: {
-    paddingHorizontal: Spacing.lg,
-    paddingBottom: 42,
-    gap: 16,
-  },
-  section: {
-    gap: 12,
-  },
-  remCard: {
-    backgroundColor: Palette.surface,
-    borderWidth: 1,
-    borderColor: Palette.border,
-    borderRadius: Radius.xl,
-    padding: Spacing.lg,
-    gap: 6,
-  },
-  remTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 2,
-  },
-  timeBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: Palette.indigoSoft,
-    borderWidth: 1,
-    borderColor: Palette.indigoBorder,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: Radius.pill,
-  },
-  timeBadgeText: {
-    color: Palette.text,
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  remControls: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  remTitle: {
-    color: Palette.text,
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  remBody: {
-    color: Palette.textSecondary,
-    fontSize: 13,
-    lineHeight: 19,
-  },
-  remEditHint: {
-    color: Palette.textMuted,
-    fontSize: 11,
-    marginTop: 2,
-  },
-  testBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: Palette.indigoSoft,
-    borderWidth: 1,
-    borderColor: Palette.indigoBorder,
-    borderRadius: Radius.md,
-    paddingVertical: 13,
-  },
-  testBtnText: {
-    color: Palette.indigo,
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  tagSectionCard: {
-    backgroundColor: Palette.surface,
-    borderWidth: 1,
-    borderColor: Palette.border,
-    borderRadius: Radius.xl,
-    padding: Spacing.lg,
-    gap: 12,
-  },
-  sectionHeading: {
-    color: Palette.text,
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  sectionSub: {
-    color: Palette.textSecondary,
-    fontSize: 12,
-    lineHeight: 18,
-  },
-  tagList: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  tagChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: Palette.bg,
-    borderWidth: 1,
-    borderRadius: Radius.pill,
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-  },
-  tagDot: {
-    width: 7,
-    height: 7,
-    borderRadius: Radius.pill,
-  },
-  tagLabel: {
-    color: Palette.text,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  newTagBox: {
-    flexDirection: 'row',
-    gap: 8,
-    marginTop: 4,
-  },
-  tagInput: {
-    flex: 1,
-    backgroundColor: Palette.bg,
-    borderWidth: 1,
-    borderColor: Palette.border,
-    borderRadius: Radius.md,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    color: Palette.text,
-    fontSize: 13,
-  },
-  tagAddBtn: {
-    backgroundColor: Palette.indigo,
-    paddingHorizontal: 16,
-    justifyContent: 'center',
-    borderRadius: Radius.md,
-  },
-  tagAddBtnText: {
-    color: Palette.white,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  colorRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  colorDot: {
-    width: 24,
-    height: 24,
-    borderRadius: Radius.pill,
-  },
-  colorDotSelected: {
-    borderWidth: 2.5,
-    borderColor: Palette.white,
-  },
-  backupRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  backupBtnPrimary: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: Palette.emeraldSoft,
-    borderWidth: 1,
-    borderColor: Palette.emeraldBorder,
-    borderRadius: Radius.md,
-    paddingVertical: 12,
-  },
-  backupBtnSecondary: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: Palette.surfaceElevated,
-    borderWidth: 1,
-    borderColor: Palette.border,
-    borderRadius: Radius.md,
-    paddingVertical: 12,
-  },
-  backupBtnText: {
-    color: Palette.text,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  wizardRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: Palette.bg,
-    borderWidth: 1,
-    borderColor: Palette.borderSubtle,
-    borderRadius: Radius.md,
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-  },
-  wizardRowText: {
-    flex: 1,
-    color: Palette.text,
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  toast: {
-    position: 'absolute',
-    bottom: 24,
-    alignSelf: 'center',
-    backgroundColor: Palette.surfaceElevated,
-    borderWidth: 1,
-    borderColor: Palette.border,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: Radius.pill,
-  },
-  toastText: {
-    color: Palette.text,
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  backdrop: {
-    flex: 1,
-    backgroundColor: Palette.overlay,
-    justifyContent: 'flex-end',
-  },
-  dismissArea: {
-    flex: 1,
-  },
-  sheet: {
-    backgroundColor: Palette.surface,
-    borderTopLeftRadius: Radius.xl,
-    borderTopRightRadius: Radius.xl,
-    borderTopWidth: 1,
-    borderColor: Palette.border,
-    paddingHorizontal: Spacing.xl,
-    paddingTop: 10,
-    paddingBottom: 28,
-  },
-  handle: {
-    width: 40,
-    height: 4,
-    borderRadius: Radius.pill,
-    backgroundColor: Palette.border,
-    alignSelf: 'center',
-    marginBottom: 14,
-  },
-  sheetTitle: {
-    color: Palette.text,
-    fontSize: 19,
-    fontWeight: '700',
-    marginBottom: 10,
-  },
-  timePickerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 16,
-    backgroundColor: Palette.bg,
-    borderWidth: 1,
-    borderColor: Palette.border,
-    borderRadius: Radius.lg,
-    paddingVertical: 12,
-    marginBottom: 12,
-  },
-  stepperCol: {
-    alignItems: 'center',
-    gap: 6,
-  },
-  stepBtn: {
-    width: 44,
-    height: 32,
-    borderRadius: Radius.sm,
-    backgroundColor: Palette.surfaceElevated,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  stepVal: {
-    color: Palette.text,
-    fontSize: 30,
-    fontWeight: '900',
-    minWidth: 48,
-    textAlign: 'center',
-  },
-  timeColon: {
-    color: Palette.textMuted,
-    fontSize: 28,
-    fontWeight: '800',
-  },
-  label: {
-    color: Palette.textSecondary,
-    fontSize: 12,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-    letterSpacing: 0.6,
-    marginTop: 8,
-    marginBottom: 6,
-  },
-  input: {
-    backgroundColor: Palette.bg,
-    borderWidth: 1,
-    borderColor: Palette.border,
-    borderRadius: Radius.md,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    color: Palette.text,
-    fontSize: 14,
-  },
-  saveBtn: {
-    backgroundColor: Palette.indigo,
-    paddingVertical: 14,
-    borderRadius: Radius.md,
-    alignItems: 'center',
-    marginTop: 16,
-  },
-  saveBtnText: {
-    color: Palette.white,
-    fontSize: 15,
-    fontWeight: '700',
-  },
-});
+const makeStyles = (colors: ThemePalette) =>
+  StyleSheet.create({
+    safeArea: {
+      flex: 1,
+      backgroundColor: colors.bg,
+    },
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: Spacing.lg,
+      paddingTop: Spacing.sm,
+      paddingBottom: Spacing.md,
+    },
+    title: {
+      color: colors.text,
+      fontSize: 23,
+      fontWeight: '800',
+    },
+    subtitle: {
+      color: colors.textSecondary,
+      fontSize: 12,
+      marginTop: 2,
+    },
+    addBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      backgroundColor: colors.indigo,
+      paddingHorizontal: 13,
+      paddingVertical: 9,
+      borderRadius: Radius.md,
+    },
+    addBtnText: {
+      color: colors.white,
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    scrollContent: {
+      paddingHorizontal: Spacing.lg,
+      paddingBottom: 42,
+      gap: 16,
+    },
+    themeRow: {
+      flexDirection: 'row',
+      gap: 10,
+    },
+    themeCard: {
+      flex: 1,
+      borderWidth: 2,
+      borderRadius: Radius.lg,
+      padding: 14,
+      gap: 4,
+    },
+    themeEmoji: {
+      fontSize: 22,
+    },
+    themeTitle: {
+      fontSize: 14,
+      fontWeight: '800',
+      marginTop: 2,
+    },
+    themeSub: {
+      fontSize: 11,
+    },
+    quotaRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      gap: 6,
+    },
+    quotaPill: {
+      flex: 1,
+      alignItems: 'center',
+      paddingVertical: 9,
+      borderRadius: Radius.md,
+      backgroundColor: colors.bg,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    quotaPillSelected: {
+      backgroundColor: colors.indigo,
+      borderColor: colors.indigo,
+    },
+    quotaPillText: {
+      color: colors.textSecondary,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    section: {
+      gap: 12,
+    },
+    remCard: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: Radius.xl,
+      padding: Spacing.lg,
+      gap: 6,
+    },
+    remTopRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: 2,
+    },
+    timeBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      backgroundColor: colors.indigoSoft,
+      borderWidth: 1,
+      borderColor: colors.indigoBorder,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: Radius.pill,
+    },
+    timeBadgeText: {
+      color: colors.text,
+      fontSize: 14,
+      fontWeight: '800',
+    },
+    remControls: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    remTitle: {
+      color: colors.text,
+      fontSize: 16,
+      fontWeight: '700',
+    },
+    remBody: {
+      color: colors.textSecondary,
+      fontSize: 13,
+      lineHeight: 19,
+    },
+    remEditHint: {
+      color: colors.textMuted,
+      fontSize: 11,
+      marginTop: 2,
+    },
+    testBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      backgroundColor: colors.indigoSoft,
+      borderWidth: 1,
+      borderColor: colors.indigoBorder,
+      borderRadius: Radius.md,
+      paddingVertical: 13,
+    },
+    testBtnText: {
+      color: colors.indigo,
+      fontSize: 14,
+      fontWeight: '700',
+    },
+    tagSectionCard: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: Radius.xl,
+      padding: Spacing.lg,
+      gap: 12,
+    },
+    sectionHeading: {
+      color: colors.text,
+      fontSize: 16,
+      fontWeight: '700',
+    },
+    sectionSub: {
+      color: colors.textSecondary,
+      fontSize: 12,
+      lineHeight: 18,
+    },
+    tagList: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+    },
+    tagChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      backgroundColor: colors.bg,
+      borderWidth: 1,
+      borderRadius: Radius.pill,
+      paddingHorizontal: 11,
+      paddingVertical: 7,
+    },
+    tagDot: {
+      width: 7,
+      height: 7,
+      borderRadius: Radius.pill,
+    },
+    tagLabel: {
+      color: colors.text,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    newTagBox: {
+      flexDirection: 'row',
+      gap: 8,
+      marginTop: 4,
+    },
+    tagInput: {
+      flex: 1,
+      backgroundColor: colors.bg,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: Radius.md,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      color: colors.text,
+      fontSize: 13,
+    },
+    tagAddBtn: {
+      backgroundColor: colors.indigo,
+      paddingHorizontal: 16,
+      justifyContent: 'center',
+      borderRadius: Radius.md,
+    },
+    tagAddBtnText: {
+      color: colors.white,
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    colorRow: {
+      flexDirection: 'row',
+      gap: 10,
+    },
+    colorDot: {
+      width: 24,
+      height: 24,
+      borderRadius: Radius.pill,
+    },
+    colorDotSelected: {
+      borderWidth: 2.5,
+      borderColor: colors.text,
+    },
+    backupRow: {
+      flexDirection: 'row',
+      gap: 8,
+    },
+    backupBtnPrimary: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      backgroundColor: colors.emeraldSoft,
+      borderWidth: 1,
+      borderColor: colors.emeraldBorder,
+      borderRadius: Radius.md,
+      paddingVertical: 12,
+    },
+    backupBtnIndigo: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      backgroundColor: colors.indigoSoft,
+      borderWidth: 1,
+      borderColor: colors.indigoBorder,
+      borderRadius: Radius.md,
+      paddingVertical: 12,
+    },
+    backupBtnSecondary: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: Radius.md,
+      paddingVertical: 12,
+    },
+    backupBtnText: {
+      color: colors.text,
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    wizardRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      backgroundColor: colors.bg,
+      borderWidth: 1,
+      borderColor: colors.borderSubtle,
+      borderRadius: Radius.md,
+      paddingHorizontal: 12,
+      paddingVertical: 12,
+    },
+    wizardRowText: {
+      flex: 1,
+      color: colors.text,
+      fontSize: 13,
+      fontWeight: '600',
+    },
+    toast: {
+      position: 'absolute',
+      bottom: 24,
+      alignSelf: 'center',
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: 1,
+      borderColor: colors.border,
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      borderRadius: Radius.pill,
+    },
+    toastText: {
+      color: colors.text,
+      fontSize: 13,
+      fontWeight: '600',
+    },
+    backdrop: {
+      flex: 1,
+      backgroundColor: colors.overlay,
+      justifyContent: 'flex-end',
+    },
+    dismissArea: {
+      flex: 1,
+    },
+    sheet: {
+      backgroundColor: colors.surface,
+      borderTopLeftRadius: Radius.xl,
+      borderTopRightRadius: Radius.xl,
+      borderTopWidth: 1,
+      borderColor: colors.border,
+      paddingHorizontal: Spacing.xl,
+      paddingTop: 10,
+      paddingBottom: 28,
+    },
+    handle: {
+      width: 40,
+      height: 4,
+      borderRadius: Radius.pill,
+      backgroundColor: colors.border,
+      alignSelf: 'center',
+      marginBottom: 14,
+    },
+    sheetTitle: {
+      color: colors.text,
+      fontSize: 19,
+      fontWeight: '700',
+      marginBottom: 10,
+    },
+    timePickerRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 16,
+      backgroundColor: colors.bg,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: Radius.lg,
+      paddingVertical: 12,
+      marginBottom: 12,
+    },
+    stepperCol: {
+      alignItems: 'center',
+      gap: 6,
+    },
+    stepBtn: {
+      width: 44,
+      height: 32,
+      borderRadius: Radius.sm,
+      backgroundColor: colors.surfaceElevated,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    stepVal: {
+      color: colors.text,
+      fontSize: 30,
+      fontWeight: '900',
+      minWidth: 48,
+      textAlign: 'center',
+    },
+    timeColon: {
+      color: colors.textMuted,
+      fontSize: 28,
+      fontWeight: '800',
+    },
+    label: {
+      color: colors.textSecondary,
+      fontSize: 12,
+      fontWeight: '700',
+      textTransform: 'uppercase',
+      letterSpacing: 0.6,
+      marginTop: 8,
+      marginBottom: 6,
+    },
+    input: {
+      backgroundColor: colors.bg,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: Radius.md,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      color: colors.text,
+      fontSize: 14,
+    },
+    saveBtn: {
+      backgroundColor: colors.indigo,
+      paddingVertical: 14,
+      borderRadius: Radius.md,
+      alignItems: 'center',
+      marginTop: 16,
+    },
+    saveBtnText: {
+      color: colors.white,
+      fontSize: 15,
+      fontWeight: '700',
+    },
+  });

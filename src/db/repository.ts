@@ -6,16 +6,20 @@ import {
   DailyTrendPoint,
   DayMood,
   DayScoreSummary,
+  EnergyLevel,
   OnboardingProfile,
   PostponedTaskStat,
+  QuickChip,
   ReasonStat,
   ReasonTag,
   ReminderSetting,
   Task,
   TemplateItem,
   TemplateWithItems,
+  ThemeMode,
   TimeSlot,
   TimeSlotFailureStat,
+  WeeklyFreezeStatus,
 } from '@/types/models';
 import {
   addDays,
@@ -23,11 +27,22 @@ import {
   getShortWeekday,
   getTodayStr,
   getWeekdayIndex,
+  parseDateStr,
   TIME_SLOT_LIST,
   TIME_SLOT_META,
+  toDateStr,
 } from '@/utils/date';
 
 const STREAK_TARGET_PERCENT = 70;
+
+export const XP_REWARDS = {
+  completedNormal: 20,
+  completedHigh: 30,
+  completedLow: 15,
+  partial: 10,
+  honestFail: 10, // Öz-Farkındalık Puanı!
+  deepWorkBonus: 15,
+} as const;
 
 interface RawTemplateRow {
   id: number;
@@ -54,12 +69,24 @@ function serializeWeekdaysCsv(days: number[]): string {
   return unique.join(',');
 }
 
+/** Returns YYYY-MM-DD for Monday of the ISO week containing dateStr */
+function getWeekStartMonday(dateStr: string): string {
+  const d = parseDateStr(dateStr);
+  const day = d.getDay(); // 0=Sun..6=Sat
+  const diffToMonday = day === 0 ? -6 : 1 - day;
+  d.setDate(d.getDate() + diffToMonday);
+  return toDateStr(d);
+}
+
 export function computeDayScore(tasks: Task[]): DayScoreSummary {
   let completed = 0;
   let partial = 0;
   let failed = 0;
   let postponed = 0;
   let pending = 0;
+  let totalFocusMin = 0;
+  let deepWorkBonusMin = 0;
+  let dayXp = 0;
 
   for (const t of tasks) {
     if (t.status === 'completed') completed++;
@@ -67,6 +94,10 @@ export function computeDayScore(tasks: Task[]): DayScoreSummary {
     else if (t.status === 'failed') failed++;
     else if (t.status === 'postponed') postponed++;
     else pending++;
+
+    totalFocusMin += t.actual_focus_min || 0;
+    deepWorkBonusMin += t.deep_work_bonus || 0;
+    dayXp += t.xp_earned || 0;
   }
 
   const activeTotal = completed + partial + failed + pending;
@@ -81,7 +112,46 @@ export function computeDayScore(tasks: Task[]): DayScoreSummary {
     postponed,
     pending,
     rate,
+    totalFocusMin,
+    deepWorkBonusMin,
+    dayXp,
   };
+}
+
+// ---------------- APP SETTINGS (THEME & QUOTA) ----------------
+
+export async function getThemeMode(): Promise<ThemeMode> {
+  const db = await getDatabase();
+  const row = await db.getFirstAsync<{ value: string }>(
+    `SELECT value FROM app_meta WHERE key = 'theme_mode'`
+  );
+  return row?.value === 'paper' ? 'paper' : 'obsidian';
+}
+
+export async function setThemeMode(mode: ThemeMode): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync(
+    `INSERT OR REPLACE INTO app_meta (key, value) VALUES ('theme_mode', ?)`,
+    [mode]
+  );
+}
+
+export async function getDailyFocusQuota(): Promise<number> {
+  const db = await getDatabase();
+  const row = await db.getFirstAsync<{ value: string }>(
+    `SELECT value FROM app_meta WHERE key = 'daily_focus_quota_min'`
+  );
+  const parsed = Number(row?.value);
+  return Number.isFinite(parsed) && parsed >= 30 ? parsed : 120;
+}
+
+export async function setDailyFocusQuota(minutes: number): Promise<void> {
+  const db = await getDatabase();
+  const clamped = Math.max(30, Math.min(480, Math.round(minutes)));
+  await db.runAsync(
+    `INSERT OR REPLACE INTO app_meta (key, value) VALUES ('daily_focus_quota_min', ?)`,
+    [String(clamped)]
+  );
 }
 
 // ---------------- ONBOARDING ----------------
@@ -106,7 +176,6 @@ export async function completeOnboarding(input: {
     await seedTemplatesForProfile(db, input.profile, true);
   }
 
-  // Update the evening closing reminder to the chosen time
   const eveningRem = await db.getFirstAsync<ReminderSetting>(
     `SELECT * FROM reminders WHERE title LIKE '%Kapat%' ORDER BY id ASC LIMIT 1`
   );
@@ -131,6 +200,7 @@ export async function getTasksForDate(date: string): Promise<Task[]> {
     [date]
   );
 
+  // Flow-based priority order: preserve sort_order gently grouped by slot
   return rows.sort((a, b) => {
     const slotDiff =
       (TIME_SLOT_META[a.time_slot]?.order ?? 99) -
@@ -146,6 +216,8 @@ export async function addTask(input: {
   date: string;
   time_slot?: TimeSlot;
   time_label?: string | null;
+  duration_min?: number;
+  energy_level?: EnergyLevel;
   template_id?: number | null;
   postpone_count?: number;
 }): Promise<Task> {
@@ -154,6 +226,8 @@ export async function addTask(input: {
   const slot: TimeSlot = input.time_slot ?? 'esnek';
   const cleanTitle = input.title.trim();
   const cleanTimeLabel = input.time_label?.trim() || null;
+  const durationMin = Math.max(5, Math.min(300, input.duration_min ?? 30));
+  const energyLevel: EnergyLevel = input.energy_level ?? 'normal';
 
   const maxRow = await db.getFirstAsync<{ maxOrder: number | null }>(
     `SELECT MAX(sort_order) as maxOrder FROM tasks WHERE date = ?`,
@@ -163,8 +237,8 @@ export async function addTask(input: {
 
   const res = await db.runAsync(
     `INSERT INTO tasks
-      (title, date, time_slot, time_label, status, fail_reason_tag, fail_reason_note, postpone_count, template_id, sort_order, created_at, updated_at)
-     VALUES (?, ?, ?, ?, 'pending', NULL, NULL, ?, ?, ?, ?, ?)`,
+      (title, date, time_slot, time_label, status, fail_reason_tag, fail_reason_note, postpone_count, template_id, sort_order, duration_min, actual_focus_min, deep_work_bonus, energy_level, xp_earned, created_at, updated_at)
+     VALUES (?, ?, ?, ?, 'pending', NULL, NULL, ?, ?, ?, ?, 0, 0, ?, 0, ?, ?)`,
     [
       cleanTitle,
       input.date,
@@ -173,6 +247,8 @@ export async function addTask(input: {
       input.postpone_count ?? 0,
       input.template_id ?? null,
       nextOrder,
+      durationMin,
+      energyLevel,
       now,
       now,
     ]
@@ -189,13 +265,32 @@ export async function addTask(input: {
 
 export async function updateTaskDetails(
   id: number,
-  updates: { title: string; time_slot: TimeSlot; time_label: string | null }
+  updates: {
+    title: string;
+    time_slot: TimeSlot;
+    time_label: string | null;
+    duration_min?: number;
+    energy_level?: EnergyLevel;
+  }
 ): Promise<void> {
   const db = await getDatabase();
   const now = new Date().toISOString();
+  const current = await db.getFirstAsync<Task>(`SELECT * FROM tasks WHERE id = ?`, [id]);
+  if (!current) return;
+
   await db.runAsync(
-    `UPDATE tasks SET title = ?, time_slot = ?, time_label = ?, updated_at = ? WHERE id = ?`,
-    [updates.title.trim(), updates.time_slot, updates.time_label?.trim() || null, now, id]
+    `UPDATE tasks
+     SET title = ?, time_slot = ?, time_label = ?, duration_min = ?, energy_level = ?, updated_at = ?
+     WHERE id = ?`,
+    [
+      updates.title.trim(),
+      updates.time_slot,
+      updates.time_label?.trim() || null,
+      updates.duration_min ?? current.duration_min ?? 30,
+      updates.energy_level ?? current.energy_level ?? 'normal',
+      now,
+      id,
+    ]
   );
 }
 
@@ -204,41 +299,128 @@ export async function deleteTask(id: number): Promise<void> {
   await db.runAsync(`DELETE FROM tasks WHERE id = ?`, [id]);
 }
 
-export async function markTaskCompleted(id: number): Promise<void> {
-  const db = await getDatabase();
-  const now = new Date().toISOString();
-  await db.runAsync(
-    `UPDATE tasks
-     SET status = 'completed', fail_reason_tag = NULL, fail_reason_note = NULL, updated_at = ?
-     WHERE id = ?`,
-    [now, id]
-  );
+function xpForCompletion(energy: EnergyLevel, deepWorkBonus: number): number {
+  const base =
+    energy === 'high'
+      ? XP_REWARDS.completedHigh
+      : energy === 'low'
+        ? XP_REWARDS.completedLow
+        : XP_REWARDS.completedNormal;
+  return base + (deepWorkBonus > 0 ? XP_REWARDS.deepWorkBonus : 0);
 }
 
-export async function markTaskPartial(id: number, note?: string | null): Promise<void> {
+export async function markTaskCompleted(id: number): Promise<{ xpEarned: number }> {
+  const db = await getDatabase();
+  const task = await db.getFirstAsync<Task>(`SELECT * FROM tasks WHERE id = ?`, [id]);
+  const energy: EnergyLevel = task?.energy_level ?? 'normal';
+  const xpEarned = xpForCompletion(energy, task?.deep_work_bonus ?? 0);
+  const now = new Date().toISOString();
+
+  await db.runAsync(
+    `UPDATE tasks
+     SET status = 'completed', fail_reason_tag = NULL, fail_reason_note = NULL, xp_earned = ?, updated_at = ?
+     WHERE id = ?`,
+    [xpEarned, now, id]
+  );
+  return { xpEarned };
+}
+
+export async function completeTaskFocusSession(
+  id: number,
+  focusedMinutes: number,
+  extraMinutes: number
+): Promise<{
+  xpEarned: number;
+  deepWorkBonus: number;
+  totalFocusedToday: number;
+  quotaMinutes: number;
+  quotaExceeded: boolean;
+  suggestedDeferTask: Task | null;
+}> {
+  const db = await getDatabase();
+  const task = await db.getFirstAsync<Task>(`SELECT * FROM tasks WHERE id = ?`, [id]);
+  if (!task) {
+    throw new Error('Görev bulunamadı.');
+  }
+
+  const safeFocused = Math.max(1, Math.round(focusedMinutes));
+  const safeExtra = Math.max(0, Math.round(extraMinutes));
+  const xpEarned = xpForCompletion(task.energy_level, safeExtra);
+  const now = new Date().toISOString();
+
+  await db.runAsync(
+    `UPDATE tasks
+     SET status = 'completed',
+         actual_focus_min = ?,
+         deep_work_bonus = ?,
+         fail_reason_tag = NULL,
+         fail_reason_note = NULL,
+         xp_earned = ?,
+         updated_at = ?
+     WHERE id = ?`,
+    [safeFocused, safeExtra, xpEarned, now, id]
+  );
+
+  const [todayTasks, quotaMinutes] = await Promise.all([
+    getTasksForDate(task.date),
+    getDailyFocusQuota(),
+  ]);
+  const score = computeDayScore(todayTasks);
+  const quotaExceeded = score.totalFocusMin >= quotaMinutes;
+
+  // Smart rebalancing: if Deep Work bonus happened OR daily quota met, suggest moving 1 pending low/normal task to tomorrow guilt-free
+  let suggestedDeferTask: Task | null = null;
+  if (safeExtra > 0 || quotaExceeded) {
+    const remainingPending = todayTasks.filter(
+      (t) => t.id !== id && t.status === 'pending'
+    );
+    if (remainingPending.length > 0) {
+      // Prefer deferring low/normal energy or latest time-slot pending task
+      suggestedDeferTask =
+        remainingPending.find((t) => t.energy_level === 'low') ??
+        remainingPending[remainingPending.length - 1];
+    }
+  }
+
+  return {
+    xpEarned,
+    deepWorkBonus: safeExtra,
+    totalFocusedToday: score.totalFocusMin,
+    quotaMinutes,
+    quotaExceeded,
+    suggestedDeferTask,
+  };
+}
+
+export async function markTaskPartial(
+  id: number,
+  note?: string | null
+): Promise<{ xpEarned: number }> {
   const db = await getDatabase();
   const now = new Date().toISOString();
   await db.runAsync(
     `UPDATE tasks
-     SET status = 'partial', fail_reason_tag = NULL, fail_reason_note = ?, updated_at = ?
+     SET status = 'partial', fail_reason_tag = NULL, fail_reason_note = ?, xp_earned = ?, updated_at = ?
      WHERE id = ?`,
-    [note?.trim() || null, now, id]
+    [note?.trim() || null, XP_REWARDS.partial, now, id]
   );
+  return { xpEarned: XP_REWARDS.partial };
 }
 
 export async function markTaskFailed(
   id: number,
   reasonTag: string,
   reasonNote?: string | null
-): Promise<void> {
+): Promise<{ awarenessXp: number }> {
   const db = await getDatabase();
   const now = new Date().toISOString();
   await db.runAsync(
     `UPDATE tasks
-     SET status = 'failed', fail_reason_tag = ?, fail_reason_note = ?, updated_at = ?
+     SET status = 'failed', fail_reason_tag = ?, fail_reason_note = ?, xp_earned = ?, updated_at = ?
      WHERE id = ?`,
-    [reasonTag.trim(), reasonNote?.trim() || null, now, id]
+    [reasonTag.trim(), reasonNote?.trim() || null, XP_REWARDS.honestFail, now, id]
   );
+  return { awarenessXp: XP_REWARDS.honestFail };
 }
 
 export async function resetTaskToPending(id: number): Promise<void> {
@@ -246,14 +428,15 @@ export async function resetTaskToPending(id: number): Promise<void> {
   const now = new Date().toISOString();
   await db.runAsync(
     `UPDATE tasks
-     SET status = 'pending', fail_reason_tag = NULL, fail_reason_note = NULL, updated_at = ?
+     SET status = 'pending', fail_reason_tag = NULL, fail_reason_note = NULL, xp_earned = 0, updated_at = ?
      WHERE id = ?`,
     [now, id]
   );
 }
 
 export async function postponeTaskToTomorrow(
-  id: number
+  id: number,
+  guiltFree = false
 ): Promise<{ nextDate: string; newPostponeCount: number }> {
   const db = await getDatabase();
   const task = await db.getFirstAsync<Task>(`SELECT * FROM tasks WHERE id = ?`, [id]);
@@ -262,7 +445,8 @@ export async function postponeTaskToTomorrow(
   }
 
   const nextDate = addDays(task.date, 1);
-  const newPostponeCount = task.postpone_count + 1;
+  // Guilt-free rebalance shifts don't penalize postpone_count!
+  const newPostponeCount = guiltFree ? task.postpone_count : task.postpone_count + 1;
   const now = new Date().toISOString();
 
   await db.runAsync(
@@ -286,12 +470,118 @@ export async function postponeTaskToTomorrow(
       date: nextDate,
       time_slot: task.time_slot,
       time_label: task.time_label,
+      duration_min: task.duration_min,
+      energy_level: task.energy_level,
       template_id: task.template_id,
       postpone_count: newPostponeCount,
     });
   }
 
   return { nextDate, newPostponeCount };
+}
+
+// ---------------- ZERO-TYPING MICRO-CHIPS ----------------
+
+const DEFAULT_QUICK_CHIPS: QuickChip[] = [
+  { title: '50 dk Ders / Odak', duration_min: 50, energy_level: 'high', time_slot: 'aksam', usageCount: 0 },
+  { title: '30 dk Yürüyüş', duration_min: 30, energy_level: 'normal', time_slot: 'aksam', usageCount: 0 },
+  { title: '20 dk Kitap Oku', duration_min: 20, energy_level: 'low', time_slot: 'gece', usageCount: 0 },
+  { title: 'Su & Temiz Beslenme', duration_min: 10, energy_level: 'low', time_slot: 'esnek', usageCount: 0 },
+  { title: '15 dk Not Tekrarı', duration_min: 15, energy_level: 'low', time_slot: 'gece', usageCount: 0 },
+];
+
+export async function getQuickChips(): Promise<QuickChip[]> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<{
+    title: string;
+    duration_min: number;
+    energy_level: EnergyLevel;
+    time_slot: TimeSlot;
+    cnt: number;
+  }>(`
+    SELECT title,
+           MAX(duration_min) as duration_min,
+           energy_level,
+           time_slot,
+           COUNT(*) as cnt
+    FROM tasks
+    GROUP BY LOWER(TRIM(title))
+    ORDER BY cnt DESC, MAX(id) DESC
+    LIMIT 8
+  `);
+
+  const seen = new Set<string>();
+  const chips: QuickChip[] = [];
+
+  for (const r of rows) {
+    const key = r.title.trim().toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      chips.push({
+        title: r.title,
+        duration_min: r.duration_min || 30,
+        energy_level: r.energy_level || 'normal',
+        time_slot: r.time_slot || 'esnek',
+        usageCount: r.cnt,
+      });
+    }
+  }
+
+  for (const def of DEFAULT_QUICK_CHIPS) {
+    if (chips.length >= 8) break;
+    const key = def.title.trim().toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      chips.push(def);
+    }
+  }
+
+  return chips;
+}
+
+// ---------------- STREAK FREEZE (1 PER WEEK) ----------------
+
+export async function getWeeklyFreezeStatus(): Promise<WeeklyFreezeStatus> {
+  const db = await getDatabase();
+  const today = getTodayStr();
+  const yesterday = addDays(today, -1);
+  const weekStart = getWeekStartMonday(today);
+  const weekEnd = addDays(weekStart, 6);
+
+  const usedRow = await db.getFirstAsync<{ date: string }>(
+    `SELECT date FROM streak_freezes WHERE date >= ? AND date <= ? LIMIT 1`,
+    [weekStart, weekEnd]
+  );
+
+  // Check if yesterday missed >= 70% target
+  const yesterdayTasks = await getTasksForDate(yesterday);
+  const yScore = computeDayScore(yesterdayTasks);
+  const yActive = yScore.completed + yScore.partial + yScore.failed + yScore.pending;
+  const yesterdayHit = yActive > 0 && yScore.rate >= STREAK_TARGET_PERCENT;
+
+  const alreadyFrozenYesterday = await db.getFirstAsync<{ date: string }>(
+    `SELECT date FROM streak_freezes WHERE date = ?`,
+    [yesterday]
+  );
+
+  return {
+    usedThisWeek: Boolean(usedRow),
+    frozenDateThisWeek: usedRow?.date ?? null,
+    canFreezeYesterday: !usedRow && !yesterdayHit && !alreadyFrozenYesterday,
+    yesterdayDate: yesterday,
+  };
+}
+
+export async function useStreakFreeze(date: string): Promise<void> {
+  const db = await getDatabase();
+  const status = await getWeeklyFreezeStatus();
+  if (status.usedThisWeek) {
+    throw new Error('Bu haftaki 1 zincir dondurma hakkını zaten kullandın.');
+  }
+  await db.runAsync(
+    `INSERT OR REPLACE INTO streak_freezes (date, created_at) VALUES (?, ?)`,
+    [date, new Date().toISOString()]
+  );
 }
 
 // ---------------- DAILY LOGS (GÜNÜ KAPAT) ----------------
@@ -364,7 +654,11 @@ export async function getTemplatesWithItems(): Promise<TemplateWithItems[]> {
   const itemsByTpl = new Map<number, TemplateItem[]>();
   for (const item of items) {
     const list = itemsByTpl.get(item.template_id) ?? [];
-    list.push(item);
+    list.push({
+      ...item,
+      duration_min: item.duration_min ?? 30,
+      energy_level: item.energy_level ?? 'normal',
+    });
     itemsByTpl.set(item.template_id, list);
   }
 
@@ -398,7 +692,6 @@ export async function getSuggestedTemplatesForDate(
 
   return templates.filter((tpl) => {
     if (!tpl.weekdays.includes(weekday) || tpl.items.length === 0) return false;
-    // Suggest if at least one item from this template is not yet in the day's list
     return tpl.items.some((item) => !existingTitles.has(item.title.trim().toLowerCase()));
   });
 }
@@ -448,6 +741,8 @@ export async function addTemplateItem(input: {
   title: string;
   time_slot: TimeSlot;
   time_label?: string | null;
+  duration_min?: number;
+  energy_level?: EnergyLevel;
 }): Promise<void> {
   const db = await getDatabase();
   const maxRow = await db.getFirstAsync<{ maxOrder: number | null }>(
@@ -457,13 +752,15 @@ export async function addTemplateItem(input: {
   const nextOrder = (maxRow?.maxOrder ?? -1) + 1;
 
   await db.runAsync(
-    `INSERT INTO template_items (template_id, title, time_slot, time_label, sort_order)
-     VALUES (?, ?, ?, ?, ?)`,
+    `INSERT INTO template_items (template_id, title, time_slot, time_label, duration_min, energy_level, sort_order)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
     [
       input.template_id,
       input.title.trim(),
       input.time_slot,
       input.time_label?.trim() || null,
+      input.duration_min ?? 30,
+      input.energy_level ?? 'normal',
       nextOrder,
     ]
   );
@@ -500,6 +797,8 @@ export async function applyTemplateToDate(
       date,
       time_slot: item.time_slot,
       time_label: item.time_label,
+      duration_min: item.duration_min ?? 30,
+      energy_level: item.energy_level ?? 'normal',
       template_id: templateId,
     });
     existingTitles.add(key);
@@ -591,11 +890,11 @@ export async function deleteReminder(id: number): Promise<void> {
   await db.runAsync(`DELETE FROM reminders WHERE id = ?`, [id]);
 }
 
-// ---------------- JSON BACKUP & RESTORE ----------------
+// ---------------- JSON & CSV BACKUP / RESTORE ----------------
 
 export async function exportBackupJson(): Promise<string> {
   const db = await getDatabase();
-  const [tasks, templates, templateItems, dailyLogs, reasonTags, reminders] =
+  const [tasks, templates, templateItems, dailyLogs, reasonTags, reminders, freezes] =
     await Promise.all([
       db.getAllAsync<Task>(`SELECT * FROM tasks ORDER BY id ASC`),
       db.getAllAsync<RawTemplateRow>(`SELECT * FROM templates ORDER BY id ASC`),
@@ -603,11 +902,14 @@ export async function exportBackupJson(): Promise<string> {
       db.getAllAsync<DailyLog>(`SELECT * FROM daily_logs ORDER BY date ASC`),
       db.getAllAsync<ReasonTag>(`SELECT * FROM reason_tags ORDER BY id ASC`),
       db.getAllAsync<ReminderSetting>(`SELECT * FROM reminders ORDER BY id ASC`),
+      db.getAllAsync<{ date: string; created_at: string }>(
+        `SELECT * FROM streak_freezes ORDER BY date ASC`
+      ),
     ]);
 
   const payload: BackupPayload = {
     app: 'gunduzen',
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
     tasks,
     templates: templates.map((t) => ({
@@ -618,9 +920,62 @@ export async function exportBackupJson(): Promise<string> {
     daily_logs: dailyLogs,
     reason_tags: reasonTags,
     reminders,
+    streak_freezes: freezes,
   };
 
   return JSON.stringify(payload, null, 2);
+}
+
+function escapeCsvCell(val: string | number | null | undefined): string {
+  const s = val === null || val === undefined ? '' : String(val);
+  if (s.includes(',') || s.includes('"') || s.includes('\n')) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
+export async function exportTasksCsv(): Promise<string> {
+  const db = await getDatabase();
+  const tasks = await db.getAllAsync<Task>(
+    `SELECT * FROM tasks ORDER BY date DESC, sort_order ASC`
+  );
+  const header = [
+    'Tarih',
+    'Görev',
+    'Zaman Dilimi',
+    'Saat',
+    'Durum',
+    'Efor',
+    'Planlanan (dk)',
+    'Odaklanılan (dk)',
+    'Derin Odak Bonusu (dk)',
+    'XP',
+    'Sebep Etiketi',
+    'Not',
+    'Erteleme Sayısı',
+  ].join(',');
+
+  const lines = tasks.map((t) =>
+    [
+      t.date,
+      t.title,
+      TIME_SLOT_META[t.time_slot]?.label ?? t.time_slot,
+      t.time_label ?? '',
+      t.status,
+      t.energy_level,
+      t.duration_min,
+      t.actual_focus_min,
+      t.deep_work_bonus,
+      t.xp_earned,
+      t.fail_reason_tag ?? '',
+      t.fail_reason_note ?? '',
+      t.postpone_count,
+    ]
+      .map(escapeCsvCell)
+      .join(',')
+  );
+
+  return [header, ...lines].join('\n');
 }
 
 export async function importBackupJson(
@@ -645,12 +1000,14 @@ export async function importBackupJson(
   const dailyLogs = Array.isArray(parsed.daily_logs) ? parsed.daily_logs : [];
   const reasonTags = Array.isArray(parsed.reason_tags) ? parsed.reason_tags : [];
   const reminders = Array.isArray(parsed.reminders) ? parsed.reminders : [];
+  const freezes = Array.isArray(parsed.streak_freezes) ? parsed.streak_freezes : [];
 
   await db.withTransactionAsync(async () => {
     await db.runAsync(`DELETE FROM template_items`);
     await db.runAsync(`DELETE FROM templates`);
     await db.runAsync(`DELETE FROM tasks`);
     await db.runAsync(`DELETE FROM daily_logs`);
+    await db.runAsync(`DELETE FROM streak_freezes`);
     if (reasonTags.length > 0) {
       await db.runAsync(`DELETE FROM reason_tags`);
     }
@@ -676,14 +1033,16 @@ export async function importBackupJson(
 
     for (const item of templateItems) {
       await db.runAsync(
-        `INSERT INTO template_items (id, template_id, title, time_slot, time_label, sort_order)
-         VALUES (?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO template_items (id, template_id, title, time_slot, time_label, duration_min, energy_level, sort_order)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           item.id,
           item.template_id,
           item.title,
           item.time_slot ?? 'esnek',
           item.time_label ?? null,
+          item.duration_min ?? 30,
+          item.energy_level ?? 'normal',
           item.sort_order ?? 0,
         ]
       );
@@ -692,8 +1051,8 @@ export async function importBackupJson(
     for (const t of tasks) {
       await db.runAsync(
         `INSERT INTO tasks
-          (id, title, date, time_slot, time_label, status, fail_reason_tag, fail_reason_note, postpone_count, template_id, sort_order, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          (id, title, date, time_slot, time_label, status, fail_reason_tag, fail_reason_note, postpone_count, template_id, sort_order, duration_min, actual_focus_min, deep_work_bonus, energy_level, xp_earned, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           t.id,
           t.title,
@@ -706,6 +1065,11 @@ export async function importBackupJson(
           t.postpone_count ?? 0,
           t.template_id ?? null,
           t.sort_order ?? 0,
+          t.duration_min ?? 30,
+          t.actual_focus_min ?? 0,
+          t.deep_work_bonus ?? 0,
+          t.energy_level ?? 'normal',
+          t.xp_earned ?? 0,
           t.created_at ?? new Date().toISOString(),
           t.updated_at ?? new Date().toISOString(),
         ]
@@ -747,6 +1111,13 @@ export async function importBackupJson(
       );
     }
 
+    for (const fr of freezes) {
+      await db.runAsync(
+        `INSERT OR REPLACE INTO streak_freezes (date, created_at) VALUES (?, ?)`,
+        [fr.date, fr.created_at ?? new Date().toISOString()]
+      );
+    }
+
     await db.runAsync(
       `INSERT OR REPLACE INTO app_meta (key, value) VALUES ('onboarding_done', '1')`
     );
@@ -763,9 +1134,13 @@ export async function importBackupJson(
 
 export async function getCurrentStreak(): Promise<{ current: number; best: number }> {
   const db = await getDatabase();
-  const allTasks = await db.getAllAsync<Task>(`SELECT * FROM tasks ORDER BY date ASC`);
+  const [allTasks, freezeRows] = await Promise.all([
+    db.getAllAsync<Task>(`SELECT * FROM tasks ORDER BY date ASC`),
+    db.getAllAsync<{ date: string }>(`SELECT date FROM streak_freezes`),
+  ]);
 
-  if (allTasks.length === 0) {
+  const frozenSet = new Set(freezeRows.map((f) => f.date));
+  if (allTasks.length === 0 && frozenSet.size === 0) {
     return { current: 0, best: 0 };
   }
 
@@ -776,7 +1151,7 @@ export async function getCurrentStreak(): Promise<{ current: number; best: numbe
     byDate.set(t.date, arr);
   }
 
-  const qualifyingDates = new Set<string>();
+  const qualifyingDates = new Set<string>(frozenSet);
   for (const [date, tasks] of byDate.entries()) {
     const score = computeDayScore(tasks);
     const active = score.completed + score.partial + score.failed + score.pending;
@@ -818,7 +1193,7 @@ export async function getAnalytics(periodDays: 7 | 30): Promise<AnalyticsSummary
   const dateRange = periodDays === 30 ? range30 : range30.slice(-7);
   const startDate = dateRange[0];
 
-  const [tasks30, logs30, tags, streak] = await Promise.all([
+  const [tasks30, logs30, tags, streak, freezeRows, freezeStatus] = await Promise.all([
     db.getAllAsync<Task>(
       `SELECT * FROM tasks WHERE date >= ? AND date <= ? ORDER BY date ASC`,
       [start30, today]
@@ -829,14 +1204,25 @@ export async function getAnalytics(periodDays: 7 | 30): Promise<AnalyticsSummary
     ),
     getReasonTags(),
     getCurrentStreak(),
+    db.getAllAsync<{ date: string }>(
+      `SELECT date FROM streak_freezes WHERE date >= ? AND date <= ?`,
+      [start30, today]
+    ),
+    getWeeklyFreezeStatus(),
   ]);
 
-  const tagColorMap = new Map<string, string>();
+  const tagColorMap = new Map<string, string>([
+    ['Enerjim Bitti', '#F59E0B'],
+    ['Zaman Yetmedi', '#8B5CF6'],
+    ['Odaklanamadım', '#EF4444'],
+    ['Acil Durum', '#3B82F6'],
+  ]);
   for (const tag of tags) {
     tagColorMap.set(tag.label, tag.color);
   }
 
   const closedSet30 = new Set(logs30.map((l) => l.date));
+  const frozenSet30 = new Set(freezeRows.map((f) => f.date));
   const tasksByDate30 = new Map<string, Task[]>();
   for (const t of tasks30) {
     const arr = tasksByDate30.get(t.date) ?? [];
@@ -844,29 +1230,51 @@ export async function getAnalytics(periodDays: 7 | 30): Promise<AnalyticsSummary
     tasksByDate30.set(t.date, arr);
   }
 
-  // Always build 30-day heatmap
   const heatmap30: DailyTrendPoint[] = range30.map((d) => {
     const dayTasks = tasksByDate30.get(d) ?? [];
     const score = computeDayScore(dayTasks);
     const active = score.completed + score.partial + score.failed + score.pending;
+    const isFrozen = frozenSet30.has(d);
     return {
       date: d,
       shortLabel: getShortWeekday(d),
       rate: score.rate,
       total: active,
       isClosed: closedSet30.has(d),
-      hitTarget: active > 0 && score.rate >= STREAK_TARGET_PERCENT,
+      isFrozen,
+      hitTarget: (active > 0 && score.rate >= STREAK_TARGET_PERCENT) || isFrozen,
     };
   });
 
   const heatmapHitDays = heatmap30.filter((p) => p.hitTarget).length;
   const dailyTrend = periodDays === 30 ? heatmap30 : heatmap30.slice(-7);
 
-  // Filter tasks & logs to selected period
   const tasks = tasks30.filter((t) => t.date >= startDate);
   const logs = logs30.filter((l) => l.date >= startDate);
   const overall = computeDayScore(tasks);
 
+  // XP & Focus metrics
+  let disciplineXp = 0;
+  let awarenessXp = 0;
+  let totalFocusMinutes = 0;
+  let deepWorkMinutes = 0;
+  let deepWorkSessions = 0;
+
+  for (const t of tasks) {
+    if (t.status === 'failed') {
+      awarenessXp += t.xp_earned || 0;
+    } else {
+      disciplineXp += t.xp_earned || 0;
+    }
+    totalFocusMinutes += t.actual_focus_min || 0;
+    if ((t.deep_work_bonus || 0) > 0) {
+      deepWorkMinutes += t.deep_work_bonus;
+      deepWorkSessions++;
+    }
+  }
+  const totalXp = disciplineXp + awarenessXp;
+
+  // Reason breakdown
   const reasonCountMap = new Map<string, number>();
   for (const t of tasks) {
     if (t.status === 'failed') {
@@ -885,18 +1293,16 @@ export async function getAnalytics(periodDays: 7 | 30): Promise<AnalyticsSummary
     }))
     .sort((a, b) => b.count - a.count);
 
-  const slotMap = new Map<TimeSlot, { failed: number; total: number }>();
+  // Time slot success & failure breakdown
+  const slotMap = new Map<TimeSlot, { completed: number; failed: number; total: number }>();
   for (const slot of TIME_SLOT_LIST) {
-    slotMap.set(slot, { failed: 0, total: 0 });
+    slotMap.set(slot, { completed: 0, failed: 0, total: 0 });
   }
   for (const t of tasks) {
-    const entry = slotMap.get(t.time_slot) ?? { failed: 0, total: 0 };
-    if (t.status !== 'postponed') {
-      entry.total++;
-    }
-    if (t.status === 'failed') {
-      entry.failed++;
-    }
+    const entry = slotMap.get(t.time_slot) ?? { completed: 0, failed: 0, total: 0 };
+    if (t.status !== 'postponed') entry.total++;
+    if (t.status === 'completed' || t.status === 'partial') entry.completed++;
+    if (t.status === 'failed') entry.failed++;
     slotMap.set(t.time_slot, entry);
   }
 
@@ -911,6 +1317,18 @@ export async function getAnalytics(periodDays: 7 | 30): Promise<AnalyticsSummary
   })
     .filter((s) => s.failedCount > 0)
     .sort((a, b) => b.failedCount - a.failedCount);
+
+  let bestSlot: { label: string; score: number } | null = null;
+  for (const slot of TIME_SLOT_LIST) {
+    const e = slotMap.get(slot)!;
+    if (e.completed > 0) {
+      const ratio = e.completed / Math.max(1, e.total);
+      const weighted = e.completed * ratio;
+      if (!bestSlot || weighted > bestSlot.score) {
+        bestSlot = { label: TIME_SLOT_META[slot].label, score: weighted };
+      }
+    }
+  }
 
   const postponedMap = new Map<string, PostponedTaskStat>();
   for (const t of tasks) {
@@ -936,6 +1354,8 @@ export async function getAnalytics(periodDays: 7 | 30): Promise<AnalyticsSummary
     reasonBreakdown,
     timeSlotFailures,
     chronicPostponed,
+    totalFocusMinutes,
+    deepWorkSessions,
   });
 
   return {
@@ -949,6 +1369,14 @@ export async function getAnalytics(periodDays: 7 | 30): Promise<AnalyticsSummary
     overallRate: overall.rate,
     currentStreak: streak.current,
     bestStreak: streak.best,
+    totalXp,
+    disciplineXp,
+    awarenessXp,
+    totalFocusMinutes,
+    deepWorkMinutes,
+    deepWorkSessions,
+    bestTimeSlotLabel: bestSlot?.label ?? null,
+    freezeStatus,
     dailyTrend,
     heatmap30,
     heatmapHitDays,
@@ -966,12 +1394,22 @@ function buildMirrorMessage(params: {
   reasonBreakdown: ReasonStat[];
   timeSlotFailures: TimeSlotFailureStat[];
   chronicPostponed: PostponedTaskStat[];
+  totalFocusMinutes: number;
+  deepWorkSessions: number;
 }): string {
-  const { periodDays, overall, reasonBreakdown, timeSlotFailures, chronicPostponed } = params;
+  const {
+    periodDays,
+    overall,
+    reasonBreakdown,
+    timeSlotFailures,
+    chronicPostponed,
+    totalFocusMinutes,
+    deepWorkSessions,
+  } = params;
   const active = overall.completed + overall.partial + overall.failed + overall.pending;
 
   if (active === 0) {
-    return `Son ${periodDays} günde henüz kayıtlı görev yok. Bugün ekranından bir rutin şablonu aktararak ilk verini oluşturabilirsin.`;
+    return `Son ${periodDays} günde henüz kayıtlı görev yok. Bugün ekranındaki Hızlı Ekle çubuğuyla 2 saniyede ilk hedefini başlatabilirsin.`;
   }
 
   const parts: string[] = [];
@@ -979,10 +1417,17 @@ function buildMirrorMessage(params: {
     `Son ${periodDays} günde ${active} hedeften ${overall.completed}'ini tam, ${overall.partial}'ini kısmen tamamladın (%${overall.rate}).`
   );
 
+  if (totalFocusMinutes > 0) {
+    const hrs = (totalFocusMinutes / 60).toFixed(1).replace('.0', '');
+    parts.push(
+      `Toplam ${hrs} saat odaklandın${deepWorkSessions > 0 ? ` (${deepWorkSessions} Derin Odak bonusu!)` : ''}.`
+    );
+  }
+
   if (overall.failed > 0 && reasonBreakdown.length > 0) {
     const top = reasonBreakdown[0];
     parts.push(
-      `Yapamadığın ${overall.failed} görevin ${top.count}'inde en sık sebep "${top.tag}" oldu.`
+      `Aksayan ${overall.failed} görevde en sık neden "${top.tag}" (%${top.percentage}) oldu.`
     );
   }
 
@@ -991,13 +1436,11 @@ function buildMirrorMessage(params: {
     parts.push(
       `Aksamalar en çok ${hardestSlot.label} diliminde yoğunlaşıyor (${hardestSlot.failedCount} görev).`
     );
-  } else if (overall.failed === 0 && overall.rate >= 70) {
-    parts.push('Hiç aksayan hedefin yok — bu tempoyu koruman harika.');
   }
 
   if (chronicPostponed.length > 0) {
     parts.push(
-      `"${chronicPostponed[0].title}" görevini ${chronicPostponed[0].maxPostponeCount} kez erteledin; belki onu daha küçük bir adıma bölmelisin.`
+      `"${chronicPostponed[0].title}" görevini ${chronicPostponed[0].maxPostponeCount}× erteledin; daha küçük bir adıma bölmeyi dene.`
     );
   }
 

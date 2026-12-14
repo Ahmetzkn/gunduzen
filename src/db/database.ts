@@ -1,6 +1,6 @@
 import * as SQLite from 'expo-sqlite';
 
-import { OnboardingProfile, TimeSlot } from '@/types/models';
+import { EnergyLevel, OnboardingProfile, TimeSlot } from '@/types/models';
 
 const DB_NAME = 'gunduzen_v1.db';
 
@@ -12,8 +12,14 @@ interface SeedTemplateDef {
   description: string;
   color: string;
   icon: string;
-  weekdays: string; // comma-separated JS weekday indices (0=Sun..6=Sat)
-  items: Array<{ title: string; time_slot: TimeSlot; time_label: string }>;
+  weekdays: string;
+  items: Array<{
+    title: string;
+    time_slot: TimeSlot;
+    time_label: string;
+    duration_min: number;
+    energy_level: EnergyLevel;
+  }>;
 }
 
 const PROFILE_TEMPLATES: Record<OnboardingProfile, SeedTemplateDef[]> = {
@@ -25,10 +31,34 @@ const PROFILE_TEMPLATES: Record<OnboardingProfile, SeedTemplateDef[]> = {
       icon: 'briefcase-outline',
       weekdays: '1,2,5',
       items: [
-        { title: 'Günü planla ve öncelikleri seç', time_slot: 'sabah', time_label: '08:30' },
-        { title: '50 dk OOP / Ders çalış', time_slot: 'aksam', time_label: '18:00' },
-        { title: 'Günlük yürüyüş (30 dk)', time_slot: 'aksam', time_label: '19:30' },
-        { title: 'Temiz beslenme ve su takibi', time_slot: 'gece', time_label: '21:00' },
+        {
+          title: 'Günü planla ve öncelikleri seç',
+          time_slot: 'sabah',
+          time_label: '08:30',
+          duration_min: 10,
+          energy_level: 'low',
+        },
+        {
+          title: '50 dk OOP / Ders çalış',
+          time_slot: 'aksam',
+          time_label: '18:00',
+          duration_min: 50,
+          energy_level: 'high',
+        },
+        {
+          title: 'Günlük yürüyüş (30 dk)',
+          time_slot: 'aksam',
+          time_label: '19:30',
+          duration_min: 30,
+          energy_level: 'normal',
+        },
+        {
+          title: 'Temiz beslenme ve su takibi',
+          time_slot: 'gece',
+          time_label: '21:00',
+          duration_min: 10,
+          energy_level: 'low',
+        },
       ],
     },
     {
@@ -38,10 +68,34 @@ const PROFILE_TEMPLATES: Record<OnboardingProfile, SeedTemplateDef[]> = {
       icon: 'terminal-outline',
       weekdays: '3,4',
       items: [
-        { title: 'Siber Vatan modülünü ilerlet (1 blok)', time_slot: 'sabah', time_label: '10:00' },
-        { title: '50 dk OOP / Algoritma pratiği', time_slot: 'ogle', time_label: '14:00' },
-        { title: 'Günlük yürüyüş (45 dk)', time_slot: 'aksam', time_label: '18:00' },
-        { title: 'Kısa tekrar ve yarını hazırla', time_slot: 'gece', time_label: '22:00' },
+        {
+          title: 'Siber Vatan modülünü ilerlet (1 blok)',
+          time_slot: 'sabah',
+          time_label: '10:00',
+          duration_min: 60,
+          energy_level: 'high',
+        },
+        {
+          title: '50 dk OOP / Algoritma pratiği',
+          time_slot: 'ogle',
+          time_label: '14:00',
+          duration_min: 50,
+          energy_level: 'high',
+        },
+        {
+          title: 'Günlük yürüyüş (45 dk)',
+          time_slot: 'aksam',
+          time_label: '18:00',
+          duration_min: 45,
+          energy_level: 'normal',
+        },
+        {
+          title: 'Kısa tekrar ve yarını hazırla',
+          time_slot: 'gece',
+          time_label: '22:00',
+          duration_min: 15,
+          energy_level: 'low',
+        },
       ],
     },
     {
@@ -51,9 +105,27 @@ const PROFILE_TEMPLATES: Record<OnboardingProfile, SeedTemplateDef[]> = {
       icon: 'sunny-outline',
       weekdays: '6,0',
       items: [
-        { title: 'Haftanın eksik konularını toparla', time_slot: 'sabah', time_label: '11:00' },
-        { title: 'Uzun yürüyüş ve zihin molası', time_slot: 'aksam', time_label: '17:00' },
-        { title: 'Haftalık bahane analizini incele', time_slot: 'gece', time_label: '21:30' },
+        {
+          title: 'Haftanın eksik konularını toparla',
+          time_slot: 'sabah',
+          time_label: '11:00',
+          duration_min: 50,
+          energy_level: 'high',
+        },
+        {
+          title: 'Uzun yürüyüş ve zihin molası',
+          time_slot: 'aksam',
+          time_label: '17:00',
+          duration_min: 45,
+          energy_level: 'normal',
+        },
+        {
+          title: 'Haftalık Ayna raporunu incele',
+          time_slot: 'gece',
+          time_label: '21:30',
+          duration_min: 10,
+          energy_level: 'low',
+        },
       ],
     },
   ],
@@ -65,10 +137,34 @@ const PROFILE_TEMPLATES: Record<OnboardingProfile, SeedTemplateDef[]> = {
       icon: 'school-outline',
       weekdays: '1,2,3,4,5',
       items: [
-        { title: 'Günün 3 ana hedefini belirle', time_slot: 'sabah', time_label: '09:00' },
-        { title: 'Derin çalışma bloğu (50 dk)', time_slot: 'ogle', time_label: '14:00' },
-        { title: '30 dk yürüyüş veya egzersiz', time_slot: 'aksam', time_label: '18:00' },
-        { title: 'Not tekrarı ve yarını planla', time_slot: 'gece', time_label: '21:30' },
+        {
+          title: 'Günün 3 ana hedefini belirle',
+          time_slot: 'sabah',
+          time_label: '09:00',
+          duration_min: 10,
+          energy_level: 'low',
+        },
+        {
+          title: 'Derin çalışma bloğu (50 dk)',
+          time_slot: 'ogle',
+          time_label: '14:00',
+          duration_min: 50,
+          energy_level: 'high',
+        },
+        {
+          title: '30 dk yürüyüş veya egzersiz',
+          time_slot: 'aksam',
+          time_label: '18:00',
+          duration_min: 30,
+          energy_level: 'normal',
+        },
+        {
+          title: 'Not tekrarı ve yarını planla',
+          time_slot: 'gece',
+          time_label: '21:30',
+          duration_min: 15,
+          energy_level: 'low',
+        },
       ],
     },
     {
@@ -78,9 +174,27 @@ const PROFILE_TEMPLATES: Record<OnboardingProfile, SeedTemplateDef[]> = {
       icon: 'sunny-outline',
       weekdays: '6,0',
       items: [
-        { title: 'Haftanın zor konularını tekrar et', time_slot: 'sabah', time_label: '11:00' },
-        { title: 'Açık hava yürüyüşü (45 dk)', time_slot: 'aksam', time_label: '17:00' },
-        { title: 'Haftalık karne analizini incele', time_slot: 'gece', time_label: '21:00' },
+        {
+          title: 'Haftanın zor konularını tekrar et',
+          time_slot: 'sabah',
+          time_label: '11:00',
+          duration_min: 50,
+          energy_level: 'high',
+        },
+        {
+          title: 'Açık hava yürüyüşü (45 dk)',
+          time_slot: 'aksam',
+          time_label: '17:00',
+          duration_min: 45,
+          energy_level: 'normal',
+        },
+        {
+          title: 'Haftalık Ayna analizini incele',
+          time_slot: 'gece',
+          time_label: '21:00',
+          duration_min: 10,
+          energy_level: 'low',
+        },
       ],
     },
   ],
@@ -92,10 +206,34 @@ const PROFILE_TEMPLATES: Record<OnboardingProfile, SeedTemplateDef[]> = {
       icon: 'briefcase-outline',
       weekdays: '1,2,3,4,5',
       items: [
-        { title: 'Günün en kritik 1 işini öne al', time_slot: 'sabah', time_label: '08:30' },
-        { title: 'İş sonrası 30 dk yürüyüş / spor', time_slot: 'aksam', time_label: '18:30' },
-        { title: '45 dk kişisel proje veya okuma', time_slot: 'aksam', time_label: '20:00' },
-        { title: 'Ekranı erken bırak & günü kapat', time_slot: 'gece', time_label: '22:30' },
+        {
+          title: 'Günün en kritik 1 işini öne al',
+          time_slot: 'sabah',
+          time_label: '08:30',
+          duration_min: 15,
+          energy_level: 'low',
+        },
+        {
+          title: 'İş sonrası 30 dk yürüyüş / spor',
+          time_slot: 'aksam',
+          time_label: '18:30',
+          duration_min: 30,
+          energy_level: 'normal',
+        },
+        {
+          title: '45 dk kişisel proje veya okuma',
+          time_slot: 'aksam',
+          time_label: '20:00',
+          duration_min: 45,
+          energy_level: 'high',
+        },
+        {
+          title: 'Ekranı erken bırak & günü kapat',
+          time_slot: 'gece',
+          time_label: '22:30',
+          duration_min: 10,
+          energy_level: 'low',
+        },
       ],
     },
     {
@@ -105,9 +243,27 @@ const PROFILE_TEMPLATES: Record<OnboardingProfile, SeedTemplateDef[]> = {
       icon: 'sunny-outline',
       weekdays: '6,0',
       items: [
-        { title: 'Kişisel işleri ve eksikleri temizle', time_slot: 'sabah', time_label: '11:00' },
-        { title: 'Açık havada kaliteli zaman', time_slot: 'aksam', time_label: '16:00' },
-        { title: 'Haftalık bahane analizine bak', time_slot: 'gece', time_label: '21:00' },
+        {
+          title: 'Kişisel işleri ve eksikleri temizle',
+          time_slot: 'sabah',
+          time_label: '11:00',
+          duration_min: 45,
+          energy_level: 'normal',
+        },
+        {
+          title: 'Açık havada kaliteli zaman',
+          time_slot: 'aksam',
+          time_label: '16:00',
+          duration_min: 45,
+          energy_level: 'low',
+        },
+        {
+          title: 'Haftalık bahane analizine bak',
+          time_slot: 'gece',
+          time_label: '21:00',
+          duration_min: 10,
+          energy_level: 'low',
+        },
       ],
     },
   ],
@@ -140,6 +296,8 @@ async function createSchema(db: SQLite.SQLiteDatabase): Promise<void> {
       title TEXT NOT NULL,
       time_slot TEXT NOT NULL DEFAULT 'esnek',
       time_label TEXT,
+      duration_min INTEGER NOT NULL DEFAULT 30,
+      energy_level TEXT NOT NULL DEFAULT 'normal',
       sort_order INTEGER NOT NULL DEFAULT 0,
       FOREIGN KEY (template_id) REFERENCES templates(id) ON DELETE CASCADE
     );
@@ -156,6 +314,11 @@ async function createSchema(db: SQLite.SQLiteDatabase): Promise<void> {
       postpone_count INTEGER NOT NULL DEFAULT 0,
       template_id INTEGER,
       sort_order INTEGER NOT NULL DEFAULT 0,
+      duration_min INTEGER NOT NULL DEFAULT 30,
+      actual_focus_min INTEGER NOT NULL DEFAULT 0,
+      deep_work_bonus INTEGER NOT NULL DEFAULT 0,
+      energy_level TEXT NOT NULL DEFAULT 'normal',
+      xp_earned INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -192,16 +355,37 @@ async function createSchema(db: SQLite.SQLiteDatabase): Promise<void> {
       enabled INTEGER NOT NULL DEFAULT 1,
       notification_id TEXT
     );
+
+    CREATE TABLE IF NOT EXISTS streak_freezes (
+      date TEXT PRIMARY KEY NOT NULL,
+      created_at TEXT NOT NULL
+    );
   `);
 }
 
+async function ensureColumn(
+  db: SQLite.SQLiteDatabase,
+  table: string,
+  column: string,
+  definition: string
+): Promise<boolean> {
+  const columns = await db.getAllAsync<{ name: string }>(`PRAGMA table_info(${table})`);
+  if (!columns.some((c) => c.name === column)) {
+    await db.execAsync(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    return true;
+  }
+  return false;
+}
+
 async function runMigrations(db: SQLite.SQLiteDatabase): Promise<void> {
-  // v1.1 migration: add weekdays column to templates if upgrading from v1.0
-  const columns = await db.getAllAsync<{ name: string }>(`PRAGMA table_info(templates)`);
-  const hasWeekdays = columns.some((c) => c.name === 'weekdays');
-  if (!hasWeekdays) {
-    await db.execAsync(`ALTER TABLE templates ADD COLUMN weekdays TEXT NOT NULL DEFAULT ''`);
-    // Populate sensible weekdays for default v1.0 templates if present
+  // v1.1 migration: weekdays on templates
+  const addedWeekdays = await ensureColumn(
+    db,
+    'templates',
+    'weekdays',
+    `TEXT NOT NULL DEFAULT ''`
+  );
+  if (addedWeekdays) {
     await db.runAsync(
       `UPDATE templates SET weekdays = '1,2,5' WHERE name = 'İŞKUR Günü' AND weekdays = ''`
     );
@@ -213,7 +397,44 @@ async function runMigrations(db: SQLite.SQLiteDatabase): Promise<void> {
     );
   }
 
-  // If upgrading an existing v1.0 DB that already has user tasks, don't force onboarding
+  // v2.0 migrations: flexible duration, focus minutes, deep work bonus, energy level, XP
+  await ensureColumn(db, 'tasks', 'duration_min', `INTEGER NOT NULL DEFAULT 30`);
+  await ensureColumn(db, 'tasks', 'actual_focus_min', `INTEGER NOT NULL DEFAULT 0`);
+  await ensureColumn(db, 'tasks', 'deep_work_bonus', `INTEGER NOT NULL DEFAULT 0`);
+  await ensureColumn(db, 'tasks', 'energy_level', `TEXT NOT NULL DEFAULT 'normal'`);
+  await ensureColumn(db, 'tasks', 'xp_earned', `INTEGER NOT NULL DEFAULT 0`);
+
+  await ensureColumn(db, 'template_items', 'duration_min', `INTEGER NOT NULL DEFAULT 30`);
+  await ensureColumn(db, 'template_items', 'energy_level', `TEXT NOT NULL DEFAULT 'normal'`);
+
+  // Backfill XP for previously completed/failed v1.x tasks so users upgrading immediately see XP
+  const v2Backfilled = await db.getFirstAsync<{ value: string }>(
+    `SELECT value FROM app_meta WHERE key = 'v2_xp_backfilled'`
+  );
+  if (v2Backfilled?.value !== '1') {
+    await db.runAsync(
+      `UPDATE tasks SET xp_earned = 20 WHERE status = 'completed' AND xp_earned = 0`
+    );
+    await db.runAsync(
+      `UPDATE tasks SET xp_earned = 10 WHERE status = 'partial' AND xp_earned = 0`
+    );
+    await db.runAsync(
+      `UPDATE tasks SET xp_earned = 10 WHERE status = 'failed' AND fail_reason_tag IS NOT NULL AND xp_earned = 0`
+    );
+    await db.runAsync(
+      `INSERT OR REPLACE INTO app_meta (key, value) VALUES ('v2_xp_backfilled', '1')`
+    );
+  }
+
+  // Default v2.0 meta settings
+  await db.runAsync(
+    `INSERT OR IGNORE INTO app_meta (key, value) VALUES ('theme_mode', 'obsidian')`
+  );
+  await db.runAsync(
+    `INSERT OR IGNORE INTO app_meta (key, value) VALUES ('daily_focus_quota_min', '120')`
+  );
+
+  // If upgrading an existing v1.x DB with tasks, don't force onboarding again
   const onboardingMeta = await db.getFirstAsync<{ value: string }>(
     `SELECT value FROM app_meta WHERE key = 'onboarding_done'`
   );
@@ -252,9 +473,17 @@ export async function seedTemplatesForProfile(
     for (let i = 0; i < tpl.items.length; i++) {
       const item = tpl.items[i];
       await db.runAsync(
-        `INSERT INTO template_items (template_id, title, time_slot, time_label, sort_order)
-         VALUES (?, ?, ?, ?, ?)`,
-        [templateId, item.title, item.time_slot, item.time_label, i]
+        `INSERT INTO template_items (template_id, title, time_slot, time_label, duration_min, energy_level, sort_order)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          templateId,
+          item.title,
+          item.time_slot,
+          item.time_label,
+          item.duration_min,
+          item.energy_level,
+          i,
+        ]
       );
     }
   }
@@ -268,7 +497,6 @@ async function seedDefaultsIfNeeded(db: SQLite.SQLiteDatabase): Promise<void> {
     return;
   }
 
-  // 1. Default Reason Tags (1-tap chips)
   const defaultReasons: Array<[string, string]> = [
     ['İş / Ders Yorgunluğu', '#F59E0B'],
     ['Erteledim / Üşendim', '#EF4444'],
@@ -285,10 +513,8 @@ async function seedDefaultsIfNeeded(db: SQLite.SQLiteDatabase): Promise<void> {
     );
   }
 
-  // 2. Default Routine Templates (will be customized if user selects another profile in onboarding)
   await seedTemplatesForProfile(db, 'personal', false);
 
-  // 3. Default Context-Based Reminders
   const defaultReminders = [
     {
       title: 'Sabah Başlangıcı',
