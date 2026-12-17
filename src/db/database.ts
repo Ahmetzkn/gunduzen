@@ -287,6 +287,7 @@ async function createSchema(db: SQLite.SQLiteDatabase): Promise<void> {
       color TEXT NOT NULL DEFAULT '#6366F1',
       icon TEXT NOT NULL DEFAULT 'layers-outline',
       weekdays TEXT NOT NULL DEFAULT '',
+      auto_apply INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL
     );
 
@@ -360,6 +361,15 @@ async function createSchema(db: SQLite.SQLiteDatabase): Promise<void> {
       date TEXT PRIMARY KEY NOT NULL,
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS pinned_chips (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL UNIQUE,
+      duration_min INTEGER NOT NULL DEFAULT 30,
+      energy_level TEXT NOT NULL DEFAULT 'normal',
+      time_slot TEXT NOT NULL DEFAULT 'esnek',
+      sort_order INTEGER NOT NULL DEFAULT 0
+    );
   `);
 }
 
@@ -423,6 +433,32 @@ async function runMigrations(db: SQLite.SQLiteDatabase): Promise<void> {
     );
     await db.runAsync(
       `INSERT OR REPLACE INTO app_meta (key, value) VALUES ('v2_xp_backfilled', '1')`
+    );
+  }
+
+  // v2.0.1 migrations: auto_apply on templates + default pinned micro-chips
+  await ensureColumn(db, 'templates', 'auto_apply', `INTEGER NOT NULL DEFAULT 0`);
+
+  const chipsSeeded = await db.getFirstAsync<{ value: string }>(
+    `SELECT value FROM app_meta WHERE key = 'pinned_chips_seeded'`
+  );
+  if (chipsSeeded?.value !== '1') {
+    const starterChips: Array<[string, number, EnergyLevel, TimeSlot, number]> = [
+      ['50 dk Ders / Odak', 50, 'high', 'aksam', 0],
+      ['30 dk Yürüyüş', 30, 'normal', 'aksam', 1],
+      ['20 dk Kitap Oku', 20, 'low', 'gece', 2],
+      ['Su & Temiz Beslenme', 10, 'low', 'esnek', 3],
+      ['15 dk Not Tekrarı', 15, 'low', 'gece', 4],
+    ];
+    for (const [title, duration, energy, slot, order] of starterChips) {
+      await db.runAsync(
+        `INSERT OR IGNORE INTO pinned_chips (title, duration_min, energy_level, time_slot, sort_order)
+         VALUES (?, ?, ?, ?, ?)`,
+        [title, duration, energy, slot, order]
+      );
+    }
+    await db.runAsync(
+      `INSERT OR REPLACE INTO app_meta (key, value) VALUES ('pinned_chips_seeded', '1')`
     );
   }
 

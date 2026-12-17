@@ -87,6 +87,44 @@ export async function syncScheduledReminders(): Promise<{
   }
 }
 
+export async function scheduleFocusEndNotification(
+  taskTitle: string,
+  secondsFromNow: number
+): Promise<string | null> {
+  if (Platform.OS === 'web' || secondsFromNow < 2) {
+    return null;
+  }
+
+  const granted = await ensureNotificationPermissions();
+  if (!granted) return null;
+
+  try {
+    return await Notifications.scheduleNotificationAsync({
+      content: {
+        title: 'Odak Süren Doldu! 🎯',
+        body: `"${taskTitle}" — Bitirdin mi yoksa +20 dk akışta devam mı?`,
+        sound: true,
+      },
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
+        seconds: Math.max(2, Math.round(secondsFromNow)),
+        channelId: Platform.OS === 'android' ? ANDROID_CHANNEL_ID : undefined,
+      },
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function cancelScheduledNotification(id: string | null): Promise<void> {
+  if (!id || Platform.OS === 'web') return;
+  try {
+    await Notifications.cancelScheduledNotificationAsync(id);
+  } catch {
+    // Ignore already fired/cancelled notification
+  }
+}
+
 export async function sendTestNotification(): Promise<boolean> {
   if (Platform.OS === 'web') {
     return false;

@@ -10,7 +10,7 @@ import {
   View,
 } from 'react-native';
 
-import { ENERGY_META, Radius, Spacing, ThemePalette } from '@/constants/theme';
+import { ENERGY_META, Radius, ThemePalette } from '@/constants/theme';
 import { useAppTheme } from '@/context/ThemeContext';
 import { Task } from '@/types/models';
 import { TIME_SLOT_META } from '@/utils/date';
@@ -18,6 +18,10 @@ import { TIME_SLOT_META } from '@/utils/date';
 interface TaskCardProps {
   task: Task;
   isDayClosed: boolean;
+  canMoveUp?: boolean;
+  canMoveDown?: boolean;
+  onMoveUp?: (task: Task) => void;
+  onMoveDown?: (task: Task) => void;
   onComplete: (task: Task) => void;
   onPartial: (task: Task) => void;
   onFail: (task: Task) => void;
@@ -28,11 +32,15 @@ interface TaskCardProps {
   onDelete: (task: Task) => void;
 }
 
-const SWIPE_THRESHOLD = 84;
+const SWIPE_THRESHOLD = 82;
 
 export function TaskCard({
   task,
   isDayClosed,
+  canMoveUp = false,
+  canMoveDown = false,
+  onMoveUp,
+  onMoveDown,
   onComplete,
   onPartial,
   onFail,
@@ -62,7 +70,7 @@ export function TaskCard({
           Math.abs(g.dx) > 14 &&
           Math.abs(g.dx) > Math.abs(g.dy) * 1.4,
         onPanResponderMove: (_, g) => {
-          const clamped = Math.max(-130, Math.min(130, g.dx));
+          const clamped = Math.max(-126, Math.min(126, g.dx));
           translateX.setValue(clamped);
           if (Math.abs(clamped) >= SWIPE_THRESHOLD && !thresholdCrossed.current) {
             thresholdCrossed.current = true;
@@ -120,7 +128,6 @@ export function TaskCard({
 
   return (
     <View style={styles.swipeContainer}>
-      {/* Background Swipe Cues */}
       {isPending && !isDayClosed && (
         <View style={styles.swipeUnderlay} pointerEvents="none">
           <Animated.View
@@ -128,7 +135,7 @@ export function TaskCard({
               styles.swipeCueLeft,
               { opacity: rightHintOpacity, backgroundColor: colors.emeraldSoft },
             ]}>
-            <Ionicons name="checkmark-circle" size={22} color={colors.emerald} />
+            <Ionicons name="checkmark-circle" size={20} color={colors.emerald} />
             <Text style={[styles.swipeCueText, { color: colors.emerald }]}>Yaptım</Text>
           </Animated.View>
 
@@ -138,7 +145,7 @@ export function TaskCard({
               { opacity: leftHintOpacity, backgroundColor: colors.coralSoft },
             ]}>
             <Text style={[styles.swipeCueText, { color: colors.coral }]}>Yapmadım</Text>
-            <Ionicons name="close-circle" size={22} color={colors.coral} />
+            <Ionicons name="close-circle" size={20} color={colors.coral} />
           </Animated.View>
         </View>
       )}
@@ -153,25 +160,18 @@ export function TaskCard({
             transform: [{ translateX }],
           },
         ]}>
-        {/* Top Meta Row */}
+        {/* Compact Top Meta + Reorder & Actions */}
         <View style={styles.topRow}>
           <View style={styles.metaChips}>
-            <View style={styles.slotChip}>
-              <Ionicons name="time-outline" size={11} color={colors.textSecondary} />
-              <Text style={styles.slotText}>
-                {slotInfo.label}
-                {task.time_label ? ` · ${task.time_label}` : ''}
-              </Text>
-            </View>
-
-            <View style={styles.slotChip}>
-              <Text style={styles.slotText}>⏱ {task.duration_min || 30} dk</Text>
-            </View>
+            <Text style={styles.metaText}>
+              {slotInfo.label}
+              {task.time_label ? ` ${task.time_label}` : ''} · {task.duration_min || 30}dk
+            </Text>
 
             {task.energy_level !== 'normal' && (
               <View
                 style={[
-                  styles.energyChip,
+                  styles.energyPill,
                   {
                     backgroundColor:
                       task.energy_level === 'high'
@@ -184,9 +184,7 @@ export function TaskCard({
                     styles.energyText,
                     {
                       color:
-                        task.energy_level === 'high'
-                          ? colors.amber
-                          : colors.emerald,
+                        task.energy_level === 'high' ? colors.amber : colors.emerald,
                     },
                   ]}>
                   {energyInfo.emoji} {energyInfo.short}
@@ -195,57 +193,64 @@ export function TaskCard({
             )}
 
             {task.postpone_count > 0 && (
-              <View
+              <Text
                 style={[
-                  styles.postponeBadge,
-                  task.postpone_count >= 2 && { backgroundColor: colors.coralSoft },
+                  styles.postponeInline,
+                  { color: task.postpone_count >= 2 ? colors.coral : colors.amber },
                 ]}>
-                <Ionicons
-                  name="repeat-outline"
-                  size={11}
-                  color={task.postpone_count >= 2 ? colors.coral : colors.amber}
-                />
-                <Text
-                  style={[
-                    styles.postponeBadgeText,
-                    { color: task.postpone_count >= 2 ? colors.coral : colors.amber },
-                  ]}>
-                  {task.postpone_count}×
-                </Text>
-              </View>
+                ↻{task.postpone_count}×
+              </Text>
             )}
           </View>
 
           {!isDayClosed && (
             <View style={styles.topActions}>
+              {canMoveUp && onMoveUp && (
+                <Pressable
+                  onPress={() => onMoveUp(task)}
+                  hitSlop={6}
+                  style={styles.iconBtn}
+                  accessibilityLabel="Yukarı taşı">
+                  <Ionicons name="chevron-up" size={15} color={colors.textMuted} />
+                </Pressable>
+              )}
+              {canMoveDown && onMoveDown && (
+                <Pressable
+                  onPress={() => onMoveDown(task)}
+                  hitSlop={6}
+                  style={styles.iconBtn}
+                  accessibilityLabel="Aşağı taşı">
+                  <Ionicons name="chevron-down" size={15} color={colors.textMuted} />
+                </Pressable>
+              )}
               {!isPending && (
                 <Pressable
                   onPress={() => onReset(task)}
-                  hitSlop={8}
+                  hitSlop={6}
                   style={styles.iconBtn}
                   accessibilityLabel="Durumu geri al">
-                  <Ionicons name="refresh-outline" size={16} color={colors.textSecondary} />
+                  <Ionicons name="refresh-outline" size={15} color={colors.textSecondary} />
                 </Pressable>
               )}
               <Pressable
                 onPress={() => onEdit(task)}
-                hitSlop={8}
+                hitSlop={6}
                 style={styles.iconBtn}
-                accessibilityLabel="Görevi düzenle">
-                <Ionicons name="pencil-outline" size={15} color={colors.textMuted} />
+                accessibilityLabel="Düzenle">
+                <Ionicons name="pencil-outline" size={14} color={colors.textMuted} />
               </Pressable>
               <Pressable
                 onPress={() => onDelete(task)}
-                hitSlop={8}
+                hitSlop={6}
                 style={styles.iconBtn}
-                accessibilityLabel="Görevi sil">
-                <Ionicons name="trash-outline" size={15} color={colors.textMuted} />
+                accessibilityLabel="Sil">
+                <Ionicons name="trash-outline" size={14} color={colors.textMuted} />
               </Pressable>
             </View>
           )}
         </View>
 
-        {/* Title Row + Quick Zen Focus Play Button */}
+        {/* Title Row + Compact Zen Play */}
         <View style={styles.titleRow}>
           <Text
             style={[
@@ -263,18 +268,18 @@ export function TaskCard({
                 styles.focusBtn,
                 pressed && { opacity: 0.78, transform: [{ scale: 0.96 }] },
               ]}
-              accessibilityLabel="Odak sayacını başlat">
-              <Ionicons name="play" size={13} color={colors.indigo} />
-              <Text style={styles.focusBtnText}>Odaklan</Text>
+              accessibilityLabel="Zen odak sayacını başlat">
+              <Ionicons name="play" size={12} color={colors.indigo} />
+              <Text style={styles.focusBtnText}>Odak</Text>
             </Pressable>
           )}
         </View>
 
-        {/* Result Pills (Status + Deep Work Bonus + Reason + XP) */}
+        {/* Result Strip (Completed / Partial / Failed / Postponed) */}
         {!isPending && (
           <View style={styles.resultSection}>
             <View style={[styles.statusPill, { backgroundColor: statusConfig.bg }]}>
-              <Ionicons name={statusConfig.icon} size={14} color={statusConfig.color} />
+              <Ionicons name={statusConfig.icon} size={13} color={statusConfig.color} />
               <Text style={[styles.statusPillText, { color: statusConfig.color }]}>
                 {statusConfig.label}
               </Text>
@@ -282,9 +287,8 @@ export function TaskCard({
 
             {task.actual_focus_min > 0 && (
               <View style={styles.focusLoggedPill}>
-                <Ionicons name="timer-outline" size={12} color={colors.indigo} />
                 <Text style={styles.focusLoggedText}>
-                  {task.actual_focus_min} dk
+                  ⏱ {task.actual_focus_min}dk
                   {task.deep_work_bonus > 0 ? ` (+${task.deep_work_bonus} Akış)` : ''}
                 </Text>
               </View>
@@ -292,26 +296,23 @@ export function TaskCard({
 
             {task.fail_reason_tag && (
               <View style={styles.reasonDisplay}>
-                <Ionicons name="pricetag-outline" size={12} color={colors.coral} />
                 <Text style={styles.reasonTagText}>{task.fail_reason_tag}</Text>
               </View>
             )}
 
             {task.xp_earned > 0 && (
-              <View style={styles.xpBadge}>
-                <Text style={styles.xpBadgeText}>+{task.xp_earned} XP</Text>
-              </View>
+              <Text style={styles.xpInline}>+{task.xp_earned} XP</Text>
             )}
           </View>
         )}
 
         {task.fail_reason_note ? (
-          <View style={styles.noteBox}>
-            <Text style={styles.noteText}>“{task.fail_reason_note}”</Text>
-          </View>
+          <Text style={styles.noteInline} numberOfLines={2}>
+            “{task.fail_reason_note}”
+          </Text>
         ) : null}
 
-        {/* Zero-Friction 1-Tap Action Bar for Pending Tasks */}
+        {/* Sleek Compact 1-Tap Action Strip */}
         {isPending && !isDayClosed && (
           <View style={styles.actionBar}>
             <Pressable
@@ -321,7 +322,7 @@ export function TaskCard({
                 pressed && styles.btnPressed,
               ]}
               onPress={() => onComplete(task)}>
-              <Ionicons name="checkmark" size={16} color={colors.emerald} />
+              <Ionicons name="checkmark" size={14} color={colors.emerald} />
               <Text style={[styles.actionBtnText, { color: colors.emerald }]}>Yaptım</Text>
             </Pressable>
 
@@ -332,7 +333,7 @@ export function TaskCard({
                 pressed && styles.btnPressed,
               ]}
               onPress={() => onPartial(task)}>
-              <Ionicons name="contrast-outline" size={15} color={colors.amber} />
+              <Ionicons name="contrast-outline" size={13} color={colors.amber} />
               <Text style={[styles.actionBtnText, { color: colors.amber }]}>Kısmen</Text>
             </Pressable>
 
@@ -343,7 +344,7 @@ export function TaskCard({
                 pressed && styles.btnPressed,
               ]}
               onPress={() => onFail(task)}>
-              <Ionicons name="close" size={16} color={colors.coral} />
+              <Ionicons name="close" size={14} color={colors.coral} />
               <Text style={[styles.actionBtnText, { color: colors.coral }]}>Yapmadım</Text>
             </Pressable>
 
@@ -355,7 +356,7 @@ export function TaskCard({
               ]}
               onPress={() => onPostpone(task)}
               accessibilityLabel="Yarına aktar">
-              <Ionicons name="arrow-forward" size={15} color={colors.indigo} />
+              <Ionicons name="arrow-forward" size={14} color={colors.indigo} />
             </Pressable>
           </View>
         )}
@@ -413,7 +414,7 @@ const makeStyles = (colors: ThemePalette) =>
   StyleSheet.create({
     swipeContainer: {
       position: 'relative',
-      borderRadius: Radius.lg,
+      borderRadius: Radius.md,
       overflow: 'hidden',
     },
     swipeUnderlay: {
@@ -425,14 +426,14 @@ const makeStyles = (colors: ThemePalette) =>
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
-      borderRadius: Radius.lg,
+      borderRadius: Radius.md,
     },
     swipeCueLeft: {
       flex: 1,
       height: '100%',
       flexDirection: 'row',
       alignItems: 'center',
-      paddingLeft: 18,
+      paddingLeft: 16,
       gap: 6,
     },
     swipeCueRight: {
@@ -441,25 +442,26 @@ const makeStyles = (colors: ThemePalette) =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'flex-end',
-      paddingRight: 18,
+      paddingRight: 16,
       gap: 6,
     },
     swipeCueText: {
-      fontSize: 13,
+      fontSize: 12,
       fontWeight: '800',
     },
     card: {
       backgroundColor: colors.surface,
-      borderRadius: Radius.lg,
+      borderRadius: Radius.md,
       borderWidth: 1,
-      padding: Spacing.lg,
-      gap: 10,
+      paddingHorizontal: 13,
+      paddingVertical: 10,
+      gap: 7,
     },
     topRow: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      gap: 8,
+      gap: 6,
     },
     metaChips: {
       flexDirection: 'row',
@@ -468,49 +470,31 @@ const makeStyles = (colors: ThemePalette) =>
       gap: 6,
       flex: 1,
     },
-    slotChip: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 4,
-      backgroundColor: colors.surfaceElevated,
-      paddingHorizontal: 8,
-      paddingVertical: 3,
-      borderRadius: Radius.pill,
-    },
-    slotText: {
-      color: colors.textSecondary,
+    metaText: {
+      color: colors.textMuted,
       fontSize: 11,
       fontWeight: '600',
     },
-    energyChip: {
-      paddingHorizontal: 8,
-      paddingVertical: 3,
+    energyPill: {
+      paddingHorizontal: 6,
+      paddingVertical: 2,
       borderRadius: Radius.pill,
     },
     energyText: {
-      fontSize: 11,
+      fontSize: 10,
       fontWeight: '700',
     },
-    postponeBadge: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 3,
-      backgroundColor: colors.amberSoft,
-      paddingHorizontal: 7,
-      paddingVertical: 3,
-      borderRadius: Radius.pill,
-    },
-    postponeBadgeText: {
+    postponeInline: {
       fontSize: 11,
-      fontWeight: '700',
+      fontWeight: '800',
     },
     topActions: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 4,
+      gap: 2,
     },
     iconBtn: {
-      padding: 4,
+      padding: 3,
       borderRadius: Radius.sm,
     },
     titleRow: {
@@ -522,9 +506,9 @@ const makeStyles = (colors: ThemePalette) =>
     title: {
       flex: 1,
       color: colors.text,
-      fontSize: 16,
+      fontSize: 15,
       fontWeight: '600',
-      lineHeight: 22,
+      lineHeight: 20,
     },
     titleCompleted: {
       textDecorationLine: 'line-through',
@@ -540,8 +524,8 @@ const makeStyles = (colors: ThemePalette) =>
       backgroundColor: colors.indigoSoft,
       borderWidth: 1,
       borderColor: colors.indigoBorder,
-      paddingHorizontal: 10,
-      paddingVertical: 6,
+      paddingHorizontal: 9,
+      paddingVertical: 5,
       borderRadius: Radius.pill,
     },
     focusBtnText: {
@@ -553,81 +537,60 @@ const makeStyles = (colors: ThemePalette) =>
       flexDirection: 'row',
       flexWrap: 'wrap',
       alignItems: 'center',
-      gap: 7,
-      marginTop: 2,
+      gap: 6,
     },
     statusPill: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 5,
-      paddingHorizontal: 10,
-      paddingVertical: 5,
+      gap: 4,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
       borderRadius: Radius.pill,
     },
     statusPillText: {
-      fontSize: 12,
+      fontSize: 11,
       fontWeight: '700',
     },
     focusLoggedPill: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 4,
       backgroundColor: colors.indigoSoft,
-      paddingHorizontal: 9,
-      paddingVertical: 5,
+      paddingHorizontal: 7,
+      paddingVertical: 3,
       borderRadius: Radius.pill,
     },
     focusLoggedText: {
       color: colors.indigo,
-      fontSize: 11,
+      fontSize: 10,
       fontWeight: '700',
     },
     reasonDisplay: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 5,
       backgroundColor: colors.surfaceElevated,
-      paddingHorizontal: 10,
-      paddingVertical: 5,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
       borderRadius: Radius.pill,
       borderWidth: 1,
       borderColor: colors.coralBorder,
     },
     reasonTagText: {
       color: colors.text,
-      fontSize: 12,
+      fontSize: 11,
       fontWeight: '600',
     },
-    xpBadge: {
-      backgroundColor: colors.violetSoft,
-      paddingHorizontal: 8,
-      paddingVertical: 4,
-      borderRadius: Radius.pill,
-    },
-    xpBadgeText: {
+    xpInline: {
       color: colors.violet,
       fontSize: 11,
       fontWeight: '800',
     },
-    noteBox: {
-      backgroundColor: colors.surfaceElevated,
-      paddingHorizontal: 12,
-      paddingVertical: 8,
-      borderRadius: Radius.md,
-      borderLeftWidth: 2,
-      borderLeftColor: colors.border,
-    },
-    noteText: {
+    noteInline: {
       color: colors.textSecondary,
-      fontSize: 13,
+      fontSize: 12,
       fontStyle: 'italic',
-      lineHeight: 18,
+      lineHeight: 16,
     },
     actionBar: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 7,
-      marginTop: 4,
+      gap: 6,
+      marginTop: 2,
     },
     actionBtn: {
       flex: 1,
@@ -635,16 +598,16 @@ const makeStyles = (colors: ThemePalette) =>
       alignItems: 'center',
       justifyContent: 'center',
       gap: 4,
-      paddingVertical: 9,
-      borderRadius: Radius.md,
+      paddingVertical: 7,
+      borderRadius: Radius.sm,
       borderWidth: 1,
     },
     actionBtnCompact: {
-      width: 40,
+      width: 34,
       alignItems: 'center',
       justifyContent: 'center',
-      paddingVertical: 9,
-      borderRadius: Radius.md,
+      paddingVertical: 7,
+      borderRadius: Radius.sm,
       borderWidth: 1,
     },
     btnComplete: {
@@ -668,7 +631,7 @@ const makeStyles = (colors: ThemePalette) =>
       transform: [{ scale: 0.98 }],
     },
     actionBtnText: {
-      fontSize: 12,
+      fontSize: 11,
       fontWeight: '700',
     },
   });

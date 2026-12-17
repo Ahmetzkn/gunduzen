@@ -8,8 +8,8 @@ import {
   DayScoreSummary,
   EnergyLevel,
   OnboardingProfile,
+  PinnedChip,
   PostponedTaskStat,
-  QuickChip,
   ReasonStat,
   ReasonTag,
   ReminderSetting,
@@ -51,6 +51,7 @@ interface RawTemplateRow {
   color: string;
   icon: string;
   weekdays: string | null;
+  auto_apply: number | null;
   created_at: string;
 }
 
@@ -195,19 +196,37 @@ export async function completeOnboarding(input: {
 
 export async function getTasksForDate(date: string): Promise<Task[]> {
   const db = await getDatabase();
-  const rows = await db.getAllAsync<Task>(
+  // Pure flow-based priority order so user can reorder freely without clock handcuffs
+  return db.getAllAsync<Task>(
     `SELECT * FROM tasks WHERE date = ? ORDER BY sort_order ASC, id ASC`,
     [date]
   );
+}
 
-  // Flow-based priority order: preserve sort_order gently grouped by slot
-  return rows.sort((a, b) => {
-    const slotDiff =
-      (TIME_SLOT_META[a.time_slot]?.order ?? 99) -
-      (TIME_SLOT_META[b.time_slot]?.order ?? 99);
-    if (slotDiff !== 0) return slotDiff;
-    if (a.sort_order !== b.sort_order) return a.sort_order - b.sort_order;
-    return a.id - b.id;
+export async function moveTaskOrder(
+  date: string,
+  taskId: number,
+  direction: 'up' | 'down'
+): Promise<void> {
+  const db = await getDatabase();
+  const tasks = await getTasksForDate(date);
+  const idx = tasks.findIndex((t) => t.id === taskId);
+  if (idx === -1) return;
+
+  const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+  if (swapIdx < 0 || swapIdx >= tasks.length) return;
+
+  const reordered = [...tasks];
+  const [moved] = reordered.splice(idx, 1);
+  reordered.splice(swapIdx, 0, moved);
+
+  await db.withTransactionAsync(async () => {
+    for (let i = 0; i < reordered.length; i++) {
+      await db.runAsync(`UPDATE tasks SET sort_order = ? WHERE id = ?`, [
+        i,
+        reordered[i].id,
+      ]);
+    }
   });
 }
 
@@ -480,63 +499,42 @@ export async function postponeTaskToTomorrow(
   return { nextDate, newPostponeCount };
 }
 
-// ---------------- ZERO-TYPING MICRO-CHIPS ----------------
+// ---------------- PINNED MICRO-CHIPS (USER CUSTOMIZABLE) ----------------
 
-const DEFAULT_QUICK_CHIPS: QuickChip[] = [
-  { title: '50 dk Ders / Odak', duration_min: 50, energy_level: 'high', time_slot: 'aksam', usageCount: 0 },
-  { title: '30 dk Yürüyüş', duration_min: 30, energy_level: 'normal', time_slot: 'aksam', usageCount: 0 },
-  { title: '20 dk Kitap Oku', duration_min: 20, energy_level: 'low', time_slot: 'gece', usageCount: 0 },
-  { title: 'Su & Temiz Beslenme', duration_min: 10, energy_level: 'low', time_slot: 'esnek', usageCount: 0 },
-  { title: '15 dk Not Tekrarı', duration_min: 15, energy_level: 'low', time_slot: 'gece', usageCount: 0 },
-];
-
-export async function getQuickChips(): Promise<QuickChip[]> {
+export async function getPinnedChips(): Promise<PinnedChip[]> {
   const db = await getDatabase();
-  const rows = await db.getAllAsync<{
-    title: string;
-    duration_min: number;
-    energy_level: EnergyLevel;
-    time_slot: TimeSlot;
-    cnt: number;
-  }>(`
-    SELECT title,
-           MAX(duration_min) as duration_min,
-           energy_level,
-           time_slot,
-           COUNT(*) as cnt
-    FROM tasks
-    GROUP BY LOWER(TRIM(title))
-    ORDER BY cnt DESC, MAX(id) DESC
-    LIMIT 8
-  `);
+  return db.getAllAsync<PinnedChip>(
+    `SELECT * FROM pinned_chips ORDER BY sort_order ASC, id ASC`
+  );
+}
 
-  const seen = new Set<string>();
-  const chips: QuickChip[] = [];
+export async function addPinnedChip(input: {
+  title: string;
+  duration_min?: number;
+  energy_level?: EnergyLevel;
+  time_slot?: TimeSlot;
+}): Promise<void> {
+  const db = await getDatabase();
+  const maxRow = await db.getFirstAsync<{ maxOrder: number | null }>(
+    `SELECT MAX(sort_order) as maxOrder FROM pinned_chips`
+  );
+  const nextOrder = (maxRow?.maxOrder ?? -1) + 1;
+  await db.runAsync(
+    `INSERT OR REPLACE INTO pinned_chips (title, duration_min, energy_level, time_slot, sort_order)
+     VALUES (?, ?, ?, ?, ?)`,
+    [
+      input.title.trim(),
+      Math.max(5, Math.min(300, input.duration_min ?? 30)),
+      input.energy_level ?? 'normal',
+      input.time_slot ?? 'esnek',
+      nextOrder,
+    ]
+  );
+}
 
-  for (const r of rows) {
-    const key = r.title.trim().toLowerCase();
-    if (!seen.has(key)) {
-      seen.add(key);
-      chips.push({
-        title: r.title,
-        duration_min: r.duration_min || 30,
-        energy_level: r.energy_level || 'normal',
-        time_slot: r.time_slot || 'esnek',
-        usageCount: r.cnt,
-      });
-    }
-  }
-
-  for (const def of DEFAULT_QUICK_CHIPS) {
-    if (chips.length >= 8) break;
-    const key = def.title.trim().toLowerCase();
-    if (!seen.has(key)) {
-      seen.add(key);
-      chips.push(def);
-    }
-  }
-
-  return chips;
+export async function deletePinnedChip(id: number): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync(`DELETE FROM pinned_chips WHERE id = ?`, [id]);
 }
 
 // ---------------- STREAK FREEZE (1 PER WEEK) ----------------
@@ -669,6 +667,7 @@ export async function getTemplatesWithItems(): Promise<TemplateWithItems[]> {
     color: t.color,
     icon: t.icon,
     weekdays: parseWeekdaysCsv(t.weekdays),
+    auto_apply: t.auto_apply ?? 0,
     created_at: t.created_at,
     items: (itemsByTpl.get(t.id) ?? []).sort((a, b) => {
       const slotDiff =
@@ -678,6 +677,66 @@ export async function getTemplatesWithItems(): Promise<TemplateWithItems[]> {
       return a.sort_order - b.sort_order;
     }),
   }));
+}
+
+export async function updateTemplateAutoApply(
+  templateId: number,
+  enabled: boolean
+): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync(`UPDATE templates SET auto_apply = ? WHERE id = ?`, [
+    enabled ? 1 : 0,
+    templateId,
+  ]);
+}
+
+/**
+ * Automatically loads templates marked `auto_apply = 1` for today's weekday
+ * ONCE per calendar day (even if user deletes a task later, it won't re-add).
+ */
+export async function autoApplyTemplatesIfNeeded(
+  date: string
+): Promise<{ appliedNames: string[]; addedCount: number }> {
+  if (date !== getTodayStr()) {
+    return { appliedNames: [], addedCount: 0 };
+  }
+
+  const db = await getDatabase();
+  const metaKey = `auto_applied_${date}`;
+  const already = await db.getFirstAsync<{ value: string }>(
+    `SELECT value FROM app_meta WHERE key = ?`,
+    [metaKey]
+  );
+  if (already?.value === '1') {
+    return { appliedNames: [], addedCount: 0 };
+  }
+
+  const templates = await getTemplatesWithItems();
+  const weekday = getWeekdayIndex(date);
+  const eligible = templates.filter(
+    (t) => t.auto_apply === 1 && t.weekdays.includes(weekday) && t.items.length > 0
+  );
+
+  if (eligible.length === 0) {
+    return { appliedNames: [], addedCount: 0 };
+  }
+
+  let totalAdded = 0;
+  const appliedNames: string[] = [];
+  for (const tpl of eligible) {
+    const res = await applyTemplateToDate(tpl.id, date);
+    if (res.addedCount > 0) {
+      totalAdded += res.addedCount;
+      appliedNames.push(tpl.name);
+    }
+  }
+
+  await db.runAsync(
+    `INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, '1')`,
+    [metaKey]
+  );
+
+  return { appliedNames, addedCount: totalAdded };
 }
 
 export async function getSuggestedTemplatesForDate(
@@ -894,7 +953,7 @@ export async function deleteReminder(id: number): Promise<void> {
 
 export async function exportBackupJson(): Promise<string> {
   const db = await getDatabase();
-  const [tasks, templates, templateItems, dailyLogs, reasonTags, reminders, freezes] =
+  const [tasks, templates, templateItems, dailyLogs, reasonTags, reminders, freezes, chips] =
     await Promise.all([
       db.getAllAsync<Task>(`SELECT * FROM tasks ORDER BY id ASC`),
       db.getAllAsync<RawTemplateRow>(`SELECT * FROM templates ORDER BY id ASC`),
@@ -905,6 +964,7 @@ export async function exportBackupJson(): Promise<string> {
       db.getAllAsync<{ date: string; created_at: string }>(
         `SELECT * FROM streak_freezes ORDER BY date ASC`
       ),
+      db.getAllAsync<PinnedChip>(`SELECT * FROM pinned_chips ORDER BY sort_order ASC, id ASC`),
     ]);
 
   const payload: BackupPayload = {
@@ -915,12 +975,14 @@ export async function exportBackupJson(): Promise<string> {
     templates: templates.map((t) => ({
       ...t,
       weekdays: t.weekdays ?? '',
+      auto_apply: t.auto_apply ?? 0,
     })),
     template_items: templateItems,
     daily_logs: dailyLogs,
     reason_tags: reasonTags,
     reminders,
     streak_freezes: freezes,
+    pinned_chips: chips,
   };
 
   return JSON.stringify(payload, null, 2);
@@ -1017,8 +1079,8 @@ export async function importBackupJson(
 
     for (const tpl of templates) {
       await db.runAsync(
-        `INSERT INTO templates (id, name, description, color, icon, weekdays, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO templates (id, name, description, color, icon, weekdays, auto_apply, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           tpl.id,
           tpl.name,
@@ -1026,6 +1088,7 @@ export async function importBackupJson(
           tpl.color ?? '#6366F1',
           tpl.icon ?? 'layers-outline',
           tpl.weekdays ?? '',
+          tpl.auto_apply ?? 0,
           tpl.created_at ?? new Date().toISOString(),
         ]
       );

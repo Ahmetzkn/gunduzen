@@ -4,6 +4,9 @@ import { useFocusEffect } from 'expo-router';
 import React, { useCallback, useMemo, useState } from 'react';
 import {
   Alert,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -29,16 +32,19 @@ import {
 } from '@/constants/theme';
 import { useAppTheme } from '@/context/ThemeContext';
 import {
+  addPinnedChip,
   addReasonTag,
   addTask,
   applyTemplateToDate,
+  autoApplyTemplatesIfNeeded,
   closeDay,
   computeDayScore,
+  deletePinnedChip,
   deleteTask,
   getCurrentStreak,
   getDailyFocusQuota,
   getDailyLog,
-  getQuickChips,
+  getPinnedChips,
   getReasonTags,
   getSuggestedTemplatesForDate,
   getTasksForDate,
@@ -47,6 +53,7 @@ import {
   markTaskCompleted,
   markTaskFailed,
   markTaskPartial,
+  moveTaskOrder,
   postponeTaskToTomorrow,
   reopenDay,
   resetTaskToPending,
@@ -57,7 +64,7 @@ import {
   DailyLog,
   DayMood,
   EnergyLevel,
-  QuickChip,
+  PinnedChip,
   ReasonTag,
   Task,
   TemplateWithItems,
@@ -86,7 +93,7 @@ export default function TodayScreen() {
   const [reasonTags, setReasonTags] = useState<ReasonTag[]>([]);
   const [templates, setTemplates] = useState<TemplateWithItems[]>([]);
   const [suggestedTemplates, setSuggestedTemplates] = useState<TemplateWithItems[]>([]);
-  const [quickChips, setQuickChips] = useState<QuickChip[]>([]);
+  const [pinnedChips, setPinnedChips] = useState<PinnedChip[]>([]);
   const [focusQuotaMin, setFocusQuotaMin] = useState<number>(120);
   const [freezeStatus, setFreezeStatus] = useState<WeeklyFreezeStatus | null>(null);
   const [streak, setStreak] = useState<{ current: number; best: number }>({
@@ -102,6 +109,8 @@ export default function TodayScreen() {
   const [addModalVisible, setAddModalVisible] = useState(false);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [focusTask, setFocusTask] = useState<Task | null>(null);
+  const [chipManagerVisible, setChipManagerVisible] = useState(false);
+  const [newChipInput, setNewChipInput] = useState('');
   const [reasonSheet, setReasonSheet] = useState<{
     visible: boolean;
     mode: 'fail' | 'partial';
@@ -116,38 +125,50 @@ export default function TodayScreen() {
     }, 2800);
   }, []);
 
-  const loadData = useCallback(async (date: string) => {
-    const [taskList, log, tags, tpls, st, chips, quota, freeze] = await Promise.all([
-      getTasksForDate(date),
-      getDailyLog(date),
-      getReasonTags(),
-      getTemplatesWithItems(),
-      getCurrentStreak(),
-      getQuickChips(),
-      getDailyFocusQuota(),
-      getWeeklyFreezeStatus(),
-    ]);
-    const suggested = await getSuggestedTemplatesForDate(date, tpls, taskList);
-    setTasks(taskList);
-    setDailyLog(log);
-    setReasonTags(tags);
-    setTemplates(tpls);
-    setSuggestedTemplates(suggested);
-    setStreak(st);
-    setQuickChips(chips);
-    setFocusQuotaMin(quota);
-    setFreezeStatus(freeze);
-  }, []);
+  const loadData = useCallback(
+    async (date: string, runAutoApply = false) => {
+      if (runAutoApply) {
+        const autoRes = await autoApplyTemplatesIfNeeded(date);
+        if (autoRes.addedCount > 0) {
+          showToast(
+            `Otomatik yüklendi: ${autoRes.appliedNames.join(', ')} (+${autoRes.addedCount})`
+          );
+        }
+      }
+
+      const [taskList, log, tags, tpls, st, chips, quota, freeze] = await Promise.all([
+        getTasksForDate(date),
+        getDailyLog(date),
+        getReasonTags(),
+        getTemplatesWithItems(),
+        getCurrentStreak(),
+        getPinnedChips(),
+        getDailyFocusQuota(),
+        getWeeklyFreezeStatus(),
+      ]);
+      const suggested = await getSuggestedTemplatesForDate(date, tpls, taskList);
+      setTasks(taskList);
+      setDailyLog(log);
+      setReasonTags(tags);
+      setTemplates(tpls);
+      setSuggestedTemplates(suggested);
+      setStreak(st);
+      setPinnedChips(chips);
+      setFocusQuotaMin(quota);
+      setFreezeStatus(freeze);
+    },
+    [showToast]
+  );
 
   useFocusEffect(
     useCallback(() => {
-      loadData(selectedDate);
+      loadData(selectedDate, true);
     }, [selectedDate, loadData])
   );
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await loadData(selectedDate);
+    await loadData(selectedDate, false);
     setRefreshing(false);
   };
 
@@ -175,7 +196,6 @@ export default function TodayScreen() {
     }
   };
 
-  // --- Zero-Typing Quick Add ---
   const handleQuickAddSubmit = async () => {
     if (!parsedPreview || !parsedPreview.title.trim()) return;
     await addTask({
@@ -196,7 +216,7 @@ export default function TodayScreen() {
     await loadData(selectedDate);
   };
 
-  const handleTapQuickChip = async (chip: QuickChip) => {
+  const handleTapPinnedChip = async (chip: PinnedChip) => {
     if (isDayClosed) return;
     await addTask({
       title: chip.title,
@@ -207,6 +227,32 @@ export default function TodayScreen() {
     });
     triggerHaptic('light');
     showToast(`+ ${chip.title} eklendi`);
+    await loadData(selectedDate);
+  };
+
+  const handleAddPinnedChip = async () => {
+    const raw = newChipInput.trim();
+    if (!raw) return;
+    const parsed = parseQuickTaskInput(raw, selectedDate);
+    await addPinnedChip({
+      title: parsed.title,
+      duration_min: parsed.duration_min,
+      energy_level: parsed.energy_level,
+      time_slot: parsed.time_slot,
+    });
+    setNewChipInput('');
+    triggerHaptic('light');
+    await loadData(selectedDate);
+  };
+
+  const handleDeletePinnedChip = async (id: number) => {
+    await deletePinnedChip(id);
+    await loadData(selectedDate);
+  };
+
+  const handleMoveTask = async (task: Task, dir: 'up' | 'down') => {
+    triggerHaptic('light');
+    await moveTaskOrder(selectedDate, task.id, dir);
     await loadData(selectedDate);
   };
 
@@ -399,14 +445,14 @@ export default function TodayScreen() {
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
-      {/* Top Header & Date Navigator */}
+      {/* Compact Header & Date Navigator */}
       <View style={styles.headerBar}>
         <View style={styles.dateNav}>
           <Pressable
             onPress={() => setSelectedDate((d) => addDays(d, -1))}
             style={styles.navIconBtn}
             hitSlop={8}>
-            <Ionicons name="chevron-back" size={20} color={colors.text} />
+            <Ionicons name="chevron-back" size={18} color={colors.text} />
           </Pressable>
 
           <Pressable
@@ -420,7 +466,7 @@ export default function TodayScreen() {
             onPress={() => setSelectedDate((d) => addDays(d, 1))}
             style={styles.navIconBtn}
             hitSlop={8}>
-            <Ionicons name="chevron-forward" size={20} color={colors.text} />
+            <Ionicons name="chevron-forward" size={18} color={colors.text} />
           </Pressable>
         </View>
 
@@ -455,38 +501,53 @@ export default function TodayScreen() {
             tintColor={colors.indigo}
           />
         }>
-        {/* Progress & Daily Focus Quota Card */}
+        {/* Sleek Compact Score + Focus Quota Card */}
         <View style={styles.summaryCard}>
           <View style={styles.summaryTop}>
-            <View>
-              <Text style={styles.summaryKicker}>GÜNLÜK SKOR</Text>
-              <View style={styles.rateRow}>
-                <Text
-                  style={[
-                    styles.rateBig,
-                    {
-                      color:
-                        score.rate >= 70
-                          ? colors.emerald
-                          : score.rate >= 40
-                            ? colors.amber
-                            : colors.text,
-                    },
-                  ]}>
-                  %{score.rate}
+            <View style={styles.rateRow}>
+              <Text
+                style={[
+                  styles.rateBig,
+                  {
+                    color:
+                      score.rate >= 70
+                        ? colors.emerald
+                        : score.rate >= 40
+                          ? colors.amber
+                          : colors.text,
+                  },
+                ]}>
+                %{score.rate}
+              </Text>
+              <View>
+                <Text style={styles.miniSummaryLine}>
+                  <Text style={{ color: colors.emerald, fontWeight: '700' }}>
+                    {score.completed}
+                  </Text>{' '}
+                  tam ·{' '}
+                  <Text style={{ color: colors.amber, fontWeight: '700' }}>
+                    {score.partial}
+                  </Text>{' '}
+                  kısmen ·{' '}
+                  <Text style={{ color: colors.coral, fontWeight: '700' }}>
+                    {score.failed}
+                  </Text>{' '}
+                  aksayan
                 </Text>
-                {activeCount > 0 && score.rate >= 70 && (
-                  <View style={styles.targetHitPill}>
-                    <Ionicons name="flame" size={12} color={colors.emerald} />
-                    <Text style={styles.targetHitText}>Seri (%70+)</Text>
-                  </View>
-                )}
+                <Text style={styles.quotaInline}>
+                  ⏱ Odak: {score.totalFocusMin}/{focusQuotaMin} dk
+                  {score.deepWorkBonusMin > 0
+                    ? ` (+${score.deepWorkBonusMin} Akış)`
+                    : quotaPct >= 100
+                      ? ' ✓'
+                      : ''}
+                </Text>
               </View>
             </View>
 
             {isDayClosed ? (
               <Pressable onPress={handleReopenDay} style={styles.sealedPill}>
-                <Ionicons name="lock-closed" size={13} color={colors.violet} />
+                <Ionicons name="lock-closed" size={12} color={colors.violet} />
                 <Text style={styles.sealedPillText}>Mühürlü</Text>
               </Pressable>
             ) : (
@@ -497,8 +558,8 @@ export default function TodayScreen() {
                     styles.closeDayChip,
                     pressed && { opacity: 0.8 },
                   ]}>
-                  <Ionicons name="moon-outline" size={14} color={colors.violet} />
-                  <Text style={styles.closeDayChipText}>Günü Kapat</Text>
+                  <Ionicons name="moon-outline" size={13} color={colors.violet} />
+                  <Text style={styles.closeDayChipText}>Kapat</Text>
                 </Pressable>
               )
             )}
@@ -509,77 +570,17 @@ export default function TodayScreen() {
             <View style={[styles.progressFillAmber, { width: `${partialPercent}%` }]} />
             <View style={styles.targetLine} />
           </View>
-
-          {/* Daily Focus Quota Strip */}
-          <View style={styles.quotaStrip}>
-            <View style={styles.quotaHeaderRow}>
-              <Text style={styles.quotaLabel}>
-                ⏱ Odak Kotası: {score.totalFocusMin} / {focusQuotaMin} dk
-                {score.deepWorkBonusMin > 0
-                  ? ` (+${score.deepWorkBonusMin} dk Akış)`
-                  : ''}
-              </Text>
-              <Text
-                style={[
-                  styles.quotaPctText,
-                  quotaPct >= 100 && { color: colors.emerald },
-                ]}>
-                {quotaPct >= 100 ? 'Kota Doldu ✓' : `%${quotaPct}`}
-              </Text>
-            </View>
-            <View style={styles.quotaTrack}>
-              <View
-                style={[
-                  styles.quotaFill,
-                  {
-                    width: `${quotaPct}%`,
-                    backgroundColor: quotaPct >= 100 ? colors.emerald : colors.indigo,
-                  },
-                ]}
-              />
-            </View>
-          </View>
-
-          <View style={styles.miniStatsRow}>
-            <Text style={styles.miniStat}>
-              <Text style={{ color: colors.emerald, fontWeight: '700' }}>
-                {score.completed}
-              </Text>{' '}
-              tam
-            </Text>
-            <Text style={styles.miniDot}>·</Text>
-            <Text style={styles.miniStat}>
-              <Text style={{ color: colors.amber, fontWeight: '700' }}>
-                {score.partial}
-              </Text>{' '}
-              kısmen
-            </Text>
-            <Text style={styles.miniDot}>·</Text>
-            <Text style={styles.miniStat}>
-              <Text style={{ color: colors.coral, fontWeight: '700' }}>
-                {score.failed}
-              </Text>{' '}
-              aksayan
-            </Text>
-            <Text style={styles.miniDot}>·</Text>
-            <Text style={styles.miniStat}>
-              <Text style={{ color: colors.text, fontWeight: '700' }}>
-                {score.pending}
-              </Text>{' '}
-              kalan
-            </Text>
-          </View>
         </View>
 
-        {/* Zero-Typing Quick-Add Bar + Horizontal Micro-Chips */}
+        {/* Sleek Zero-Typing Quick-Add Bar + Pinned Micro-Chips */}
         {!isDayClosed && (
           <View style={styles.quickAddCard}>
             <View style={styles.quickInputRow}>
-              <Ionicons name="flash-outline" size={18} color={colors.indigo} />
+              <Ionicons name="flash-outline" size={17} color={colors.indigo} />
               <TextInput
                 value={quickInput}
                 onChangeText={setQuickInput}
-                placeholder='Hızlı ekle: "Yarın 14:00 Siber Vatan 50dk"...'
+                placeholder='Hızlı ekle: "Yarın 14:00 Siber Vatan 50dk"'
                 placeholderTextColor={colors.textMuted}
                 style={styles.quickInput}
                 returnKeyType="done"
@@ -587,7 +588,7 @@ export default function TodayScreen() {
               />
               {quickInput.trim().length > 0 ? (
                 <Pressable onPress={handleQuickAddSubmit} style={styles.quickSendBtn}>
-                  <Ionicons name="add" size={20} color={colors.white} />
+                  <Ionicons name="add" size={19} color={colors.white} />
                 </Pressable>
               ) : (
                 <Pressable
@@ -597,12 +598,11 @@ export default function TodayScreen() {
                   }}
                   style={styles.quickDetailBtn}
                   accessibilityLabel="Detaylı görev ekle">
-                  <Ionicons name="options-outline" size={17} color={colors.textSecondary} />
+                  <Ionicons name="add" size={18} color={colors.text} />
                 </Pressable>
               )}
             </View>
 
-            {/* Real-time NLP Parse Preview Pills */}
             {parsedPreview && (
               <View style={styles.parsePreviewRow}>
                 {parsedPreview.dateTag && (
@@ -617,9 +617,7 @@ export default function TodayScreen() {
                   </Text>
                 </View>
                 <View style={styles.parsePill}>
-                  <Text style={styles.parsePillText}>
-                    ⏱ {parsedPreview.duration_min} dk
-                  </Text>
+                  <Text style={styles.parsePillText}>⏱ {parsedPreview.duration_min}dk</Text>
                 </View>
                 <View style={styles.parsePill}>
                   <Text style={styles.parsePillText}>
@@ -630,23 +628,29 @@ export default function TodayScreen() {
               </View>
             )}
 
-            {/* 1-Tap Horizontal Micro-Templates */}
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.microChipsScroll}>
-              {quickChips.map((chip) => (
+              {pinnedChips.map((chip) => (
                 <Pressable
-                  key={chip.title}
-                  onPress={() => handleTapQuickChip(chip)}
+                  key={chip.id}
+                  onPress={() => handleTapPinnedChip(chip)}
                   style={({ pressed }) => [
                     styles.microChip,
                     pressed && { opacity: 0.72, transform: [{ scale: 0.97 }] },
                   ]}>
-                  <Ionicons name="add" size={13} color={colors.indigo} />
+                  <Ionicons name="add" size={12} color={colors.indigo} />
                   <Text style={styles.microChipText}>{chip.title}</Text>
                 </Pressable>
               ))}
+
+              <Pressable
+                onPress={() => setChipManagerVisible(true)}
+                style={styles.microChipEdit}>
+                <Ionicons name="settings-outline" size={12} color={colors.textSecondary} />
+                <Text style={styles.microChipEditText}>Düzenle</Text>
+              </Pressable>
             </ScrollView>
           </View>
         )}
@@ -673,7 +677,7 @@ export default function TodayScreen() {
         {!isDayClosed && suggestedTemplates.length > 0 && (
           <View style={styles.suggestCard}>
             <View style={styles.suggestTop}>
-              <Ionicons name="sparkles" size={15} color={colors.emerald} />
+              <Ionicons name="sparkles" size={14} color={colors.emerald} />
               <Text style={styles.suggestKicker}>
                 {getFullWeekday(selectedDate).toUpperCase()} İÇİN ÖNERİLEN RUTİN
               </Text>
@@ -722,7 +726,7 @@ export default function TodayScreen() {
           </View>
         )}
 
-        {/* Energy Filter Bar ("Yorgunum / Düşük Efor") */}
+        {/* Energy Filter Bar */}
         {tasks.length > 0 && (
           <View style={styles.filterRow}>
             <Pressable
@@ -754,7 +758,7 @@ export default function TodayScreen() {
                   styles.filterPillText,
                   energyFilter === 'low' && { color: colors.emerald, fontWeight: '800' },
                 ]}>
-                🌿 Yorgunum (Düşük Efor)
+                🌿 Yorgunum (Düşük)
               </Text>
             </Pressable>
 
@@ -782,12 +786,11 @@ export default function TodayScreen() {
         {tasks.length === 0 ? (
           <View style={styles.emptyCard}>
             <View style={styles.emptyIconCircle}>
-              <Ionicons name="sparkles-outline" size={26} color={colors.indigo} />
+              <Ionicons name="sparkles-outline" size={24} color={colors.indigo} />
             </View>
             <Text style={styles.emptyTitle}>Bu gün henüz boş</Text>
             <Text style={styles.emptySubtitle}>
-              Yukarıdaki mikro haplara dokun, tek satırda yaz ya da aşağıdan hazır bir
-              rutin aktar.
+              Yukarıdaki sabit haplara dokun, tek satırda yaz ya da aşağıdan bir rutin aktar.
             </Text>
 
             {templates.length > 0 && !isDayClosed && (
@@ -817,12 +820,6 @@ export default function TodayScreen() {
           </View>
         ) : (
           <View style={styles.taskList}>
-            {!isDayClosed && score.pending > 0 && (
-              <Text style={styles.swipeHintText}>
-                İpucu: Kartı sağa kaydır → Yaptım · Sola kaydır → Sebep seç
-              </Text>
-            )}
-
             {filteredTasks.length === 0 ? (
               <View style={styles.emptyFilterBox}>
                 <Text style={styles.emptyFilterText}>
@@ -833,24 +830,31 @@ export default function TodayScreen() {
                 </Pressable>
               </View>
             ) : (
-              filteredTasks.map((task) => (
-                <TaskCard
-                  key={task.id}
-                  task={task}
-                  isDayClosed={isDayClosed}
-                  onComplete={handleComplete}
-                  onPartial={handleOpenPartial}
-                  onFail={handleOpenFail}
-                  onPostpone={handlePostpone}
-                  onFocus={(t) => setFocusTask(t)}
-                  onReset={handleReset}
-                  onEdit={(t) => {
-                    setEditingTask(t);
-                    setAddModalVisible(true);
-                  }}
-                  onDelete={handleDelete}
-                />
-              ))
+              filteredTasks.map((task, idx) => {
+                const canReorder = energyFilter === 'all' && !isDayClosed;
+                return (
+                  <TaskCard
+                    key={task.id}
+                    task={task}
+                    isDayClosed={isDayClosed}
+                    canMoveUp={canReorder && idx > 0}
+                    canMoveDown={canReorder && idx < filteredTasks.length - 1}
+                    onMoveUp={(t) => handleMoveTask(t, 'up')}
+                    onMoveDown={(t) => handleMoveTask(t, 'down')}
+                    onComplete={handleComplete}
+                    onPartial={handleOpenPartial}
+                    onFail={handleOpenFail}
+                    onPostpone={handlePostpone}
+                    onFocus={(t) => setFocusTask(t)}
+                    onReset={handleReset}
+                    onEdit={(t) => {
+                      setEditingTask(t);
+                      setAddModalVisible(true);
+                    }}
+                    onDelete={handleDelete}
+                  />
+                );
+              })
             )}
 
             {!isDayClosed && (
@@ -861,7 +865,7 @@ export default function TodayScreen() {
                   pressed && { opacity: 0.85 },
                 ]}>
                 <View style={styles.endDayIcon}>
-                  <Ionicons name="lock-closed-outline" size={20} color={colors.violet} />
+                  <Ionicons name="lock-closed-outline" size={18} color={colors.violet} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.endDayTitle}>Günü Kapat & Mühürle</Text>
@@ -884,17 +888,76 @@ export default function TodayScreen() {
         </View>
       )}
 
-      {!isDayClosed && (
-        <Pressable
-          onPress={() => {
-            setEditingTask(null);
-            setAddModalVisible(true);
-          }}
-          style={({ pressed }) => [styles.fab, pressed && styles.fabPressed]}
-          accessibilityLabel="Detaylı görev ekle">
-          <Ionicons name="add" size={28} color={colors.white} />
-        </Pressable>
-      )}
+      {/* Pinned Micro-Chips Manager Modal */}
+      <Modal
+        visible={chipManagerVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setChipManagerVisible(false)}>
+        <KeyboardAvoidingView
+          style={styles.backdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <Pressable
+            style={styles.dismissArea}
+            onPress={() => setChipManagerVisible(false)}
+          />
+          <View style={styles.sheet}>
+            <View style={styles.handle} />
+            <View style={styles.sheetHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.sheetTitle}>Sabit Mikro Haplar</Text>
+                <Text style={styles.sheetSub}>
+                  Bugün ekranında tek dokunuşla eklemek istediğin favori görevlerini yönet.
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => setChipManagerVisible(false)}
+                style={styles.closeBtn}>
+                <Ionicons name="close" size={18} color={colors.textSecondary} />
+              </Pressable>
+            </View>
+
+            <View style={styles.newChipRow}>
+              <TextInput
+                value={newChipInput}
+                onChangeText={setNewChipInput}
+                placeholder='Örn: "45dk Algoritma" veya "Su İç 5dk"'
+                placeholderTextColor={colors.textMuted}
+                style={styles.chipInput}
+                onSubmitEditing={handleAddPinnedChip}
+              />
+              <Pressable
+                onPress={handleAddPinnedChip}
+                disabled={!newChipInput.trim()}
+                style={[styles.chipAddBtn, !newChipInput.trim() && { opacity: 0.4 }]}>
+                <Text style={styles.chipAddBtnText}>Ekle</Text>
+              </Pressable>
+            </View>
+
+            <ScrollView
+              style={{ maxHeight: 260 }}
+              contentContainerStyle={{ gap: 8, paddingTop: 10 }}>
+              {pinnedChips.map((chip) => (
+                <View key={chip.id} style={styles.chipManageRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.chipManageTitle}>{chip.title}</Text>
+                    <Text style={styles.chipManageMeta}>
+                      ⏱ {chip.duration_min} dk · {ENERGY_META[chip.energy_level].emoji}{' '}
+                      {ENERGY_META[chip.energy_level].short}
+                    </Text>
+                  </View>
+                  <Pressable
+                    onPress={() => handleDeletePinnedChip(chip.id)}
+                    hitSlop={8}
+                    style={{ padding: 6 }}>
+                    <Ionicons name="trash-outline" size={16} color={colors.coral} />
+                  </Pressable>
+                </View>
+              ))}
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
 
       <AddTaskModal
         visible={addModalVisible}
@@ -955,20 +1018,20 @@ const makeStyles = (colors: ThemePalette) =>
       alignItems: 'center',
       justifyContent: 'space-between',
       paddingHorizontal: Spacing.lg,
-      paddingTop: Spacing.sm,
-      paddingBottom: Spacing.md,
+      paddingTop: 6,
+      paddingBottom: 10,
       gap: 8,
     },
     dateNav: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 9,
+      gap: 8,
       flex: 1,
     },
     navIconBtn: {
-      width: 34,
-      height: 34,
-      borderRadius: Radius.md,
+      width: 32,
+      height: 32,
+      borderRadius: Radius.sm,
       backgroundColor: colors.surface,
       borderWidth: 1,
       borderColor: colors.borderSubtle,
@@ -980,14 +1043,13 @@ const makeStyles = (colors: ThemePalette) =>
     },
     dateTitle: {
       color: colors.text,
-      fontSize: 19,
+      fontSize: 18,
       fontWeight: '800',
     },
     dateSubtitle: {
       color: colors.textSecondary,
       fontSize: 11,
       fontWeight: '500',
-      marginTop: 1,
     },
     headerBadges: {
       flexDirection: 'row',
@@ -996,13 +1058,13 @@ const makeStyles = (colors: ThemePalette) =>
     },
     xpHeaderBadge: {
       backgroundColor: colors.violetSoft,
-      paddingHorizontal: 9,
-      paddingVertical: 6,
+      paddingHorizontal: 8,
+      paddingVertical: 5,
       borderRadius: Radius.pill,
     },
     xpHeaderText: {
       color: colors.violet,
-      fontSize: 12,
+      fontSize: 11,
       fontWeight: '800',
     },
     streakBadge: {
@@ -1012,16 +1074,16 @@ const makeStyles = (colors: ThemePalette) =>
       backgroundColor: colors.surface,
       borderWidth: 1,
       borderColor: colors.amberBorder,
-      paddingHorizontal: 10,
-      paddingVertical: 6,
+      paddingHorizontal: 9,
+      paddingVertical: 5,
       borderRadius: Radius.pill,
     },
     streakFire: {
-      fontSize: 13,
+      fontSize: 12,
     },
     streakText: {
       color: colors.amber,
-      fontSize: 13,
+      fontSize: 12,
       fontWeight: '800',
     },
     backToTodayBanner: {
@@ -1030,8 +1092,8 @@ const makeStyles = (colors: ThemePalette) =>
       justifyContent: 'center',
       gap: 6,
       marginHorizontal: Spacing.lg,
-      marginBottom: Spacing.sm,
-      paddingVertical: 7,
+      marginBottom: 8,
+      paddingVertical: 6,
       borderRadius: Radius.md,
       backgroundColor: colors.indigoSoft,
       borderWidth: 1,
@@ -1044,88 +1106,78 @@ const makeStyles = (colors: ThemePalette) =>
     },
     scrollContent: {
       paddingHorizontal: Spacing.lg,
-      paddingBottom: 110,
-      gap: 12,
+      paddingBottom: 32,
+      gap: 10,
     },
     summaryCard: {
       backgroundColor: colors.surface,
-      borderRadius: Radius.xl,
+      borderRadius: Radius.lg,
       borderWidth: 1,
       borderColor: colors.border,
-      padding: Spacing.lg,
-      gap: 11,
+      paddingHorizontal: 14,
+      paddingVertical: 11,
+      gap: 8,
     },
     summaryTop: {
       flexDirection: 'row',
-      alignItems: 'flex-start',
+      alignItems: 'center',
       justifyContent: 'space-between',
-    },
-    summaryKicker: {
-      color: colors.textMuted,
-      fontSize: 11,
-      fontWeight: '800',
-      letterSpacing: 1,
+      gap: 8,
     },
     rateRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 10,
-      marginTop: 2,
+      gap: 11,
+      flex: 1,
     },
     rateBig: {
-      fontSize: 33,
+      fontSize: 28,
       fontWeight: '900',
       letterSpacing: -1,
       fontVariant: ['tabular-nums'],
     },
-    targetHitPill: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 4,
-      backgroundColor: colors.emeraldSoft,
-      borderWidth: 1,
-      borderColor: colors.emeraldBorder,
-      paddingHorizontal: 8,
-      paddingVertical: 4,
-      borderRadius: Radius.pill,
+    miniSummaryLine: {
+      color: colors.textSecondary,
+      fontSize: 11,
     },
-    targetHitText: {
-      color: colors.emerald,
+    quotaInline: {
+      color: colors.indigo,
       fontSize: 11,
       fontWeight: '700',
+      marginTop: 1,
     },
     closeDayChip: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 5,
+      gap: 4,
       backgroundColor: colors.violetSoft,
       borderWidth: 1,
       borderColor: 'rgba(139, 92, 246, 0.35)',
-      paddingHorizontal: 11,
-      paddingVertical: 7,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
       borderRadius: Radius.pill,
     },
     closeDayChipText: {
       color: colors.violet,
-      fontSize: 12,
+      fontSize: 11,
       fontWeight: '700',
     },
     sealedPill: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 5,
+      gap: 4,
       backgroundColor: colors.violetSoft,
-      paddingHorizontal: 11,
-      paddingVertical: 7,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
       borderRadius: Radius.pill,
     },
     sealedPillText: {
       color: colors.violet,
-      fontSize: 12,
+      fontSize: 11,
       fontWeight: '700',
     },
     progressTrack: {
-      height: 9,
+      height: 7,
       borderRadius: Radius.pill,
       backgroundColor: colors.bg,
       overflow: 'hidden',
@@ -1146,85 +1198,46 @@ const makeStyles = (colors: ThemePalette) =>
       top: 0,
       bottom: 0,
       width: 2,
-      backgroundColor: colors.mode === 'obsidian' ? 'rgba(255,255,255,0.45)' : 'rgba(30,41,59,0.3)',
-    },
-    quotaStrip: {
-      gap: 5,
-    },
-    quotaHeaderRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-    },
-    quotaLabel: {
-      color: colors.textSecondary,
-      fontSize: 11,
-      fontWeight: '600',
-    },
-    quotaPctText: {
-      color: colors.indigo,
-      fontSize: 11,
-      fontWeight: '800',
-    },
-    quotaTrack: {
-      height: 5,
-      borderRadius: Radius.pill,
-      backgroundColor: colors.bg,
-      overflow: 'hidden',
-    },
-    quotaFill: {
-      height: '100%',
-      borderRadius: Radius.pill,
-    },
-    miniStatsRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 8,
-    },
-    miniStat: {
-      color: colors.textSecondary,
-      fontSize: 12,
-    },
-    miniDot: {
-      color: colors.textMuted,
+      backgroundColor:
+        colors.mode === 'obsidian' ? 'rgba(255,255,255,0.42)' : 'rgba(30,41,59,0.28)',
     },
     quickAddCard: {
       backgroundColor: colors.surface,
-      borderRadius: Radius.xl,
+      borderRadius: Radius.lg,
       borderWidth: 1,
       borderColor: colors.border,
-      padding: 12,
-      gap: 10,
+      padding: 10,
+      gap: 8,
     },
     quickInputRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 8,
+      gap: 7,
       backgroundColor: colors.bg,
       borderWidth: 1,
       borderColor: colors.borderSubtle,
       borderRadius: Radius.md,
-      paddingLeft: 11,
-      paddingRight: 6,
-      paddingVertical: 6,
+      paddingLeft: 10,
+      paddingRight: 5,
+      paddingVertical: 4,
     },
     quickInput: {
       flex: 1,
       color: colors.text,
-      fontSize: 14,
+      fontSize: 13,
       paddingVertical: 5,
     },
     quickSendBtn: {
-      width: 34,
-      height: 34,
+      width: 32,
+      height: 32,
       borderRadius: Radius.sm,
       backgroundColor: colors.indigo,
       alignItems: 'center',
       justifyContent: 'center',
     },
     quickDetailBtn: {
-      width: 34,
-      height: 34,
+      width: 32,
+      height: 32,
       borderRadius: Radius.sm,
       backgroundColor: colors.surfaceElevated,
       alignItems: 'center',
@@ -1233,12 +1246,12 @@ const makeStyles = (colors: ThemePalette) =>
     parsePreviewRow: {
       flexDirection: 'row',
       flexWrap: 'wrap',
-      gap: 6,
+      gap: 5,
     },
     parsePill: {
       backgroundColor: colors.indigoSoft,
-      paddingHorizontal: 8,
-      paddingVertical: 4,
+      paddingHorizontal: 7,
+      paddingVertical: 3,
       borderRadius: Radius.pill,
     },
     parsePillText: {
@@ -1247,23 +1260,40 @@ const makeStyles = (colors: ThemePalette) =>
       fontWeight: '700',
     },
     microChipsScroll: {
-      gap: 7,
-      paddingRight: 6,
+      gap: 6,
+      paddingRight: 4,
     },
     microChip: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 4,
+      gap: 3,
       backgroundColor: colors.surfaceElevated,
       borderWidth: 1,
       borderColor: colors.border,
-      paddingHorizontal: 11,
-      paddingVertical: 7,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
       borderRadius: Radius.pill,
     },
     microChipText: {
       color: colors.text,
-      fontSize: 12,
+      fontSize: 11,
+      fontWeight: '600',
+    },
+    microChipEdit: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      backgroundColor: colors.bg,
+      borderWidth: 1,
+      borderStyle: 'dashed',
+      borderColor: colors.border,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: Radius.pill,
+    },
+    microChipEditText: {
+      color: colors.textSecondary,
+      fontSize: 11,
       fontWeight: '600',
     },
     freezeBanner: {
@@ -1273,15 +1303,15 @@ const makeStyles = (colors: ThemePalette) =>
       backgroundColor: colors.cyanSoft,
       borderWidth: 1,
       borderColor: colors.cyanBorder,
-      borderRadius: Radius.lg,
-      padding: 12,
+      borderRadius: Radius.md,
+      padding: 10,
     },
     freezeEmoji: {
-      fontSize: 22,
+      fontSize: 20,
     },
     freezeTitle: {
       color: colors.text,
-      fontSize: 13,
+      fontSize: 12,
       fontWeight: '800',
     },
     freezeSub: {
@@ -1291,32 +1321,32 @@ const makeStyles = (colors: ThemePalette) =>
     },
     freezeBtn: {
       backgroundColor: colors.cyan,
-      paddingHorizontal: 11,
-      paddingVertical: 7,
-      borderRadius: Radius.md,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: Radius.sm,
     },
     freezeBtnText: {
       color: colors.white,
-      fontSize: 12,
+      fontSize: 11,
       fontWeight: '800',
     },
     suggestCard: {
       backgroundColor: colors.emeraldSoft,
       borderWidth: 1,
       borderColor: colors.emeraldBorder,
-      borderRadius: Radius.xl,
-      padding: Spacing.md,
-      gap: 8,
+      borderRadius: Radius.lg,
+      padding: 10,
+      gap: 7,
     },
     suggestTop: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 6,
-      paddingHorizontal: 4,
+      gap: 5,
+      paddingHorizontal: 3,
     },
     suggestKicker: {
       color: colors.emerald,
-      fontSize: 11,
+      fontSize: 10,
       fontWeight: '800',
       letterSpacing: 0.7,
     },
@@ -1327,71 +1357,69 @@ const makeStyles = (colors: ThemePalette) =>
       backgroundColor: colors.surface,
       borderWidth: 1,
       borderRadius: Radius.md,
-      paddingHorizontal: 12,
-      paddingVertical: 11,
+      paddingHorizontal: 11,
+      paddingVertical: 9,
     },
     suggestName: {
       color: colors.text,
-      fontSize: 14,
+      fontSize: 13,
       fontWeight: '700',
     },
     suggestCount: {
       color: colors.textSecondary,
       fontSize: 11,
-      marginTop: 1,
     },
     suggestBtn: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 4,
-      paddingHorizontal: 10,
-      paddingVertical: 6,
+      paddingHorizontal: 9,
+      paddingVertical: 5,
       borderRadius: Radius.pill,
     },
     suggestBtnText: {
-      fontSize: 12,
+      fontSize: 11,
       fontWeight: '800',
     },
     sealedCard: {
       backgroundColor: colors.violetSoft,
-      borderRadius: Radius.lg,
+      borderRadius: Radius.md,
       borderWidth: 1,
       borderColor: 'rgba(139, 92, 246, 0.35)',
-      padding: Spacing.lg,
+      padding: 12,
     },
     sealedCardHeader: {
       flexDirection: 'row',
       alignItems: 'flex-start',
-      gap: 12,
+      gap: 10,
     },
     sealedEmoji: {
-      fontSize: 26,
+      fontSize: 22,
     },
     sealedTitle: {
       color: colors.text,
-      fontSize: 15,
+      fontSize: 14,
       fontWeight: '700',
     },
     sealedNote: {
       color: colors.textSecondary,
-      fontSize: 13,
+      fontSize: 12,
       fontStyle: 'italic',
-      marginTop: 4,
-      lineHeight: 19,
+      marginTop: 3,
     },
     sealedNoteMuted: {
       color: colors.textMuted,
-      fontSize: 12,
-      marginTop: 3,
+      fontSize: 11,
+      marginTop: 2,
     },
     filterRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 7,
+      gap: 6,
     },
     filterPill: {
-      paddingHorizontal: 11,
-      paddingVertical: 7,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
       borderRadius: Radius.pill,
       backgroundColor: colors.surface,
       borderWidth: 1,
@@ -1403,7 +1431,7 @@ const makeStyles = (colors: ThemePalette) =>
     },
     filterPillText: {
       color: colors.textSecondary,
-      fontSize: 12,
+      fontSize: 11,
       fontWeight: '600',
     },
     filterPillTextActive: {
@@ -1412,70 +1440,67 @@ const makeStyles = (colors: ThemePalette) =>
     },
     emptyCard: {
       backgroundColor: colors.surface,
-      borderRadius: Radius.xl,
+      borderRadius: Radius.lg,
       borderWidth: 1,
       borderColor: colors.border,
-      padding: Spacing.xl,
+      padding: Spacing.lg,
       alignItems: 'center',
-      gap: 10,
+      gap: 8,
     },
     emptyIconCircle: {
-      width: 54,
-      height: 54,
+      width: 46,
+      height: 46,
       borderRadius: Radius.pill,
       backgroundColor: colors.indigoSoft,
       alignItems: 'center',
       justifyContent: 'center',
-      marginBottom: 4,
     },
     emptyTitle: {
       color: colors.text,
-      fontSize: 18,
+      fontSize: 16,
       fontWeight: '700',
     },
     emptySubtitle: {
       color: colors.textSecondary,
-      fontSize: 13,
+      fontSize: 12,
       textAlign: 'center',
-      lineHeight: 19,
-      marginBottom: 6,
+      lineHeight: 18,
     },
     quickTplWrap: {
       width: '100%',
-      gap: 8,
+      gap: 7,
       marginTop: 4,
     },
     quickTplLabel: {
       color: colors.textMuted,
-      fontSize: 11,
+      fontSize: 10,
       fontWeight: '800',
       letterSpacing: 0.8,
     },
     quickTplRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 12,
+      gap: 10,
       backgroundColor: colors.surfaceElevated,
       borderWidth: 1,
       borderColor: colors.border,
       borderRadius: Radius.md,
-      paddingHorizontal: 14,
-      paddingVertical: 12,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
     },
     tplColorDot: {
-      width: 10,
-      height: 10,
+      width: 9,
+      height: 9,
       borderRadius: Radius.pill,
     },
     quickTplName: {
       color: colors.text,
-      fontSize: 14,
+      fontSize: 13,
       fontWeight: '700',
     },
     quickTplCount: {
       color: colors.textMuted,
-      fontSize: 12,
-      marginTop: 1,
+      fontSize: 11,
     },
     quickTplAction: {
       flexDirection: 'row',
@@ -1484,26 +1509,20 @@ const makeStyles = (colors: ThemePalette) =>
     },
     quickTplActionText: {
       color: colors.indigo,
-      fontSize: 13,
+      fontSize: 12,
       fontWeight: '700',
     },
     taskList: {
-      gap: 10,
-    },
-    swipeHintText: {
-      color: colors.textMuted,
-      fontSize: 11,
-      textAlign: 'center',
-      marginBottom: 2,
+      gap: 8,
     },
     emptyFilterBox: {
       backgroundColor: colors.surface,
       borderWidth: 1,
       borderColor: colors.border,
-      borderRadius: Radius.lg,
-      padding: Spacing.xl,
+      borderRadius: Radius.md,
+      padding: Spacing.lg,
       alignItems: 'center',
-      gap: 8,
+      gap: 6,
     },
     emptyFilterText: {
       color: colors.textSecondary,
@@ -1517,69 +1536,144 @@ const makeStyles = (colors: ThemePalette) =>
     endDayBanner: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 12,
+      gap: 10,
       backgroundColor: colors.surface,
       borderWidth: 1,
       borderColor: 'rgba(139, 92, 246, 0.35)',
-      borderRadius: Radius.lg,
-      padding: Spacing.lg,
-      marginTop: 6,
+      borderRadius: Radius.md,
+      padding: 12,
+      marginTop: 4,
     },
     endDayIcon: {
-      width: 40,
-      height: 40,
-      borderRadius: Radius.md,
+      width: 36,
+      height: 36,
+      borderRadius: Radius.sm,
       backgroundColor: colors.violetSoft,
       alignItems: 'center',
       justifyContent: 'center',
     },
     endDayTitle: {
       color: colors.text,
-      fontSize: 15,
+      fontSize: 14,
       fontWeight: '700',
     },
     endDaySub: {
       color: colors.textSecondary,
-      fontSize: 12,
-      marginTop: 2,
-      lineHeight: 17,
+      fontSize: 11,
+      marginTop: 1,
     },
     toast: {
       position: 'absolute',
-      bottom: 88,
+      bottom: 20,
       alignSelf: 'center',
       backgroundColor: colors.surfaceElevated,
       borderWidth: 1,
       borderColor: colors.border,
       paddingHorizontal: 16,
-      paddingVertical: 10,
+      paddingVertical: 9,
       borderRadius: Radius.pill,
       maxWidth: '90%',
     },
     toastText: {
       color: colors.text,
-      fontSize: 13,
+      fontSize: 12,
       fontWeight: '600',
       textAlign: 'center',
     },
-    fab: {
-      position: 'absolute',
-      right: 20,
-      bottom: 20,
-      width: 56,
-      height: 56,
+    backdrop: {
+      flex: 1,
+      backgroundColor: colors.overlay,
+      justifyContent: 'flex-end',
+    },
+    dismissArea: {
+      flex: 1,
+    },
+    sheet: {
+      backgroundColor: colors.surface,
+      borderTopLeftRadius: Radius.xl,
+      borderTopRightRadius: Radius.xl,
+      borderTopWidth: 1,
+      borderColor: colors.border,
+      paddingHorizontal: Spacing.xl,
+      paddingTop: 10,
+      paddingBottom: 28,
+    },
+    handle: {
+      width: 40,
+      height: 4,
       borderRadius: Radius.pill,
-      backgroundColor: colors.indigo,
+      backgroundColor: colors.border,
+      alignSelf: 'center',
+      marginBottom: 14,
+    },
+    sheetHeader: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 10,
+      marginBottom: 12,
+    },
+    sheetTitle: {
+      color: colors.text,
+      fontSize: 18,
+      fontWeight: '800',
+    },
+    sheetSub: {
+      color: colors.textSecondary,
+      fontSize: 12,
+      marginTop: 2,
+    },
+    closeBtn: {
+      width: 30,
+      height: 30,
+      borderRadius: Radius.pill,
+      backgroundColor: colors.surfaceElevated,
       alignItems: 'center',
       justifyContent: 'center',
-      elevation: 6,
-      shadowColor: '#000',
-      shadowOffset: { width: 0, height: 4 },
-      shadowOpacity: 0.32,
-      shadowRadius: 8,
     },
-    fabPressed: {
-      transform: [{ scale: 0.94 }],
-      opacity: 0.9,
+    newChipRow: {
+      flexDirection: 'row',
+      gap: 8,
+    },
+    chipInput: {
+      flex: 1,
+      backgroundColor: colors.bg,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: Radius.md,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      color: colors.text,
+      fontSize: 13,
+    },
+    chipAddBtn: {
+      backgroundColor: colors.indigo,
+      paddingHorizontal: 16,
+      justifyContent: 'center',
+      borderRadius: Radius.md,
+    },
+    chipAddBtnText: {
+      color: colors.white,
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    chipManageRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.bg,
+      borderWidth: 1,
+      borderColor: colors.borderSubtle,
+      borderRadius: Radius.md,
+      paddingHorizontal: 12,
+      paddingVertical: 9,
+    },
+    chipManageTitle: {
+      color: colors.text,
+      fontSize: 13,
+      fontWeight: '600',
+    },
+    chipManageMeta: {
+      color: colors.textMuted,
+      fontSize: 11,
+      marginTop: 1,
     },
   });

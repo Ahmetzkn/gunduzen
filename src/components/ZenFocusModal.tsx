@@ -1,7 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AppState,
+  AppStateStatus,
   Modal,
   Pressable,
   StatusBar,
@@ -16,6 +18,10 @@ import {
   completeTaskFocusSession,
   postponeTaskToTomorrow,
 } from '@/db/repository';
+import {
+  cancelScheduledNotification,
+  scheduleFocusEndNotification,
+} from '@/services/notifications';
 import { Task } from '@/types/models';
 
 interface ZenFocusModalProps {
@@ -54,68 +60,162 @@ export function ZenFocusModal({
   const [running, setRunning] = useState(true);
   const [reachedZero, setReachedZero] = useState(false);
   const [rebalanceOffer, setRebalanceOffer] = useState<RebalanceOffer | null>(null);
-  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
+  // Wall-clock refs so screen lock / backgrounding NEVER loses real time
+  const endTimeMsRef = useRef<number | null>(null);
+  const runStartMsRef = useRef<number | null>(null);
+  const accumulatedElapsedMsRef = useRef<number>(0);
+  const scheduledNotifIdRef = useRef<string | null>(null);
+
+  const clearFocusNotif = useCallback(() => {
+    const id = scheduledNotifIdRef.current;
+    scheduledNotifIdRef.current = null;
+    if (id) {
+      cancelScheduledNotification(id).catch(() => {});
+    }
+  }, []);
+
+  const scheduleNotifForRemaining = useCallback(
+    async (taskTitle: string, seconds: number) => {
+      clearFocusNotif();
+      const id = await scheduleFocusEndNotification(taskTitle, seconds);
+      scheduledNotifIdRef.current = id;
+    },
+    [clearFocusNotif]
+  );
+
+  // Initialize fresh session when modal opens
   useEffect(() => {
     if (visible && task) {
-      const base = (task.duration_min || 30) * 60;
-      setRemainingSec(base);
+      const baseSec = (task.duration_min || 30) * 60;
+      const now = Date.now();
+      setRemainingSec(baseSec);
       setElapsedSec(0);
       setExtraMinAdded(0);
       setRunning(true);
       setReachedZero(false);
       setRebalanceOffer(null);
-    }
-  }, [visible, task]);
 
-  useEffect(() => {
-    if (!visible || !running || rebalanceOffer) {
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current);
-        intervalRef.current = null;
-      }
-      return;
+      accumulatedElapsedMsRef.current = 0;
+      runStartMsRef.current = now;
+      endTimeMsRef.current = now + baseSec * 1000;
+      scheduleNotifForRemaining(task.title, baseSec);
+    } else {
+      clearFocusNotif();
+      endTimeMsRef.current = null;
+      runStartMsRef.current = null;
     }
-
-    intervalRef.current = setInterval(() => {
-      setElapsedSec((prev) => prev + 1);
-      setRemainingSec((prev) => {
-        if (prev <= 1) {
-          setRunning(false);
-          setReachedZero(true);
-          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
-            () => {}
-          );
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
 
     return () => {
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current);
-        intervalRef.current = null;
-      }
+      clearFocusNotif();
     };
-  }, [visible, running, rebalanceOffer]);
+  }, [visible, task, scheduleNotifForRemaining, clearFocusNotif]);
+
+  const syncFromWallClock = useCallback(() => {
+    if (!running || rebalanceOffer || !endTimeMsRef.current || !runStartMsRef.current) {
+      return;
+    }
+    const now = Date.now();
+    const msLeft = endTimeMsRef.current - now;
+    const totalElapsedMs = accumulatedElapsedMsRef.current + (now - runStartMsRef.current);
+    setElapsedSec(Math.max(0, Math.floor(totalElapsedMs / 1000)));
+
+    if (msLeft <= 0) {
+      accumulatedElapsedMsRef.current = totalElapsedMs;
+      runStartMsRef.current = null;
+      endTimeMsRef.current = null;
+      setRemainingSec(0);
+      setRunning(false);
+      setReachedZero(true);
+      clearFocusNotif();
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    } else {
+      setRemainingSec(Math.ceil(msLeft / 1000));
+    }
+  }, [running, rebalanceOffer, clearFocusNotif]);
+
+  // Tick every 500ms from wall clock (accurate even after JS throttling)
+  useEffect(() => {
+    if (!visible || !running || rebalanceOffer) return;
+    const timer = setInterval(syncFromWallClock, 500);
+    return () => clearInterval(timer);
+  }, [visible, running, rebalanceOffer, syncFromWallClock]);
+
+  // Recalculate instantly when returning from lock screen / another app
+  useEffect(() => {
+    if (!visible) return;
+    const sub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+      if (nextState === 'active') {
+        syncFromWallClock();
+      }
+    });
+    return () => sub.remove();
+  }, [visible, syncFromWallClock]);
 
   if (!task) return null;
 
+  const handleTogglePause = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    if (running) {
+      // Pause: bank elapsed ms and cancel pending finish alert
+      const now = Date.now();
+      if (runStartMsRef.current) {
+        accumulatedElapsedMsRef.current += now - runStartMsRef.current;
+      }
+      if (endTimeMsRef.current) {
+        const leftSec = Math.max(0, Math.ceil((endTimeMsRef.current - now) / 1000));
+        setRemainingSec(leftSec);
+      }
+      runStartMsRef.current = null;
+      endTimeMsRef.current = null;
+      setRunning(false);
+      clearFocusNotif();
+    } else {
+      // Resume from current remainingSec
+      const now = Date.now();
+      const resumeSec = Math.max(1, remainingSec);
+      runStartMsRef.current = now;
+      endTimeMsRef.current = now + resumeSec * 1000;
+      setReachedZero(false);
+      setRunning(true);
+      scheduleNotifForRemaining(task.title, resumeSec);
+    }
+  };
+
   const handleExtendFlow = (minutes = 20) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    const now = Date.now();
+    const addedSec = minutes * 60;
+    const nextRemainingSec = (endTimeMsRef.current
+      ? Math.max(0, Math.ceil((endTimeMsRef.current - now) / 1000))
+      : remainingSec) + addedSec;
+
+    if (!runStartMsRef.current) {
+      runStartMsRef.current = now;
+    }
+    endTimeMsRef.current = now + nextRemainingSec * 1000;
     setExtraMinAdded((prev) => prev + minutes);
-    setRemainingSec((prev) => prev + minutes * 60);
+    setRemainingSec(nextRemainingSec);
     setReachedZero(false);
     setRunning(true);
+    scheduleNotifForRemaining(task.title, nextRemainingSec);
+  };
+
+  const handleExit = () => {
+    clearFocusNotif();
+    onClose();
   };
 
   const handleFinishSession = async () => {
+    clearFocusNotif();
     setRunning(false);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
 
-    // Compute actual focused minutes (if user finishes early, count elapsed or min 1m; if timer completed, at least planned+extra)
-    const elapsedMin = Math.max(1, Math.round(elapsedSec / 60));
+    const now = Date.now();
+    const totalElapsedMs =
+      accumulatedElapsedMsRef.current +
+      (runStartMsRef.current ? now - runStartMsRef.current : 0);
+    const elapsedMin = Math.max(1, Math.round(totalElapsedMs / 60000));
     const focusedMin = reachedZero
       ? Math.max(elapsedMin, plannedMin + extraMinAdded)
       : elapsedMin;
@@ -172,22 +272,20 @@ export function ZenFocusModal({
       visible={visible}
       animationType="fade"
       presentationStyle="fullScreen"
-      onRequestClose={onClose}>
+      onRequestClose={handleExit}>
       <StatusBar barStyle="light-content" />
       <SafeAreaView style={styles.zenRoot}>
-        {/* Top Bar */}
         <View style={styles.topBar}>
           <View style={styles.zenPill}>
             <View style={styles.zenDot} />
-            <Text style={styles.zenPillText}>ZEN ODAK MODU</Text>
+            <Text style={styles.zenPillText}>ZEN ODAK · ARKA PLAN AKTİF</Text>
           </View>
-          <Pressable onPress={onClose} hitSlop={12} style={styles.exitBtn}>
+          <Pressable onPress={handleExit} hitSlop={12} style={styles.exitBtn}>
             <Ionicons name="close" size={22} color="#8E96A5" />
           </Pressable>
         </View>
 
         {rebalanceOffer ? (
-          /* Guilt-Free Deep Work Rebalancing Offer */
           <View style={styles.rebalanceWrap}>
             <View style={styles.rebalanceIcon}>
               <Ionicons name="sparkles" size={32} color={ObsidianPalette.indigo} />
@@ -218,9 +316,7 @@ export function ZenFocusModal({
 
             <Pressable onPress={handleAcceptRebalance} style={styles.offerPrimaryBtn}>
               <Ionicons name="arrow-forward-circle" size={19} color="#FFFFFF" />
-              <Text style={styles.offerPrimaryText}>
-                Evet, Cezasız Yarına Kaydır
-              </Text>
+              <Text style={styles.offerPrimaryText}>Evet, Cezasız Yarına Kaydır</Text>
             </Pressable>
 
             <Pressable onPress={handleDeclineRebalance} style={styles.offerGhostBtn}>
@@ -228,7 +324,6 @@ export function ZenFocusModal({
             </Pressable>
           </View>
         ) : (
-          /* Main Pure-Black Zen Countdown */
           <View style={styles.centerWrap}>
             <Text style={styles.taskTitle} numberOfLines={3}>
               {task.title}
@@ -245,7 +340,6 @@ export function ZenFocusModal({
 
             <Text style={styles.timerDigits}>{formatClock(remainingSec)}</Text>
 
-            {/* Thin Minimal Progress Bar */}
             <View style={styles.progressTrack}>
               <View style={[styles.progressFill, { width: `${progressPct}%` }]} />
             </View>
@@ -253,10 +347,9 @@ export function ZenFocusModal({
             <Text style={styles.subInfo}>
               {reachedZero
                 ? 'Planlanan süre doldu! İşin bitti mi yoksa akışta devam mı?'
-                : `Plan: ${plannedMin} dk · Geçen: ${Math.floor(elapsedSec / 60)} dk`}
+                : `Plan: ${plannedMin} dk · Geçen: ${Math.floor(elapsedSec / 60)} dk · Ekranı kilitlesen de sayar`}
             </Text>
 
-            {/* Primary Controls */}
             {reachedZero ? (
               <View style={styles.finishChoices}>
                 <Pressable onPress={handleFinishSession} style={styles.doneBigBtn}>
@@ -274,14 +367,7 @@ export function ZenFocusModal({
             ) : (
               <View style={styles.controlsWrap}>
                 <View style={styles.controlsRow}>
-                  <Pressable
-                    onPress={() => {
-                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(
-                        () => {}
-                      );
-                      setRunning((r) => !r);
-                    }}
-                    style={styles.controlSecondary}>
+                  <Pressable onPress={handleTogglePause} style={styles.controlSecondary}>
                     <Ionicons
                       name={running ? 'pause' : 'play'}
                       size={22}
@@ -340,13 +426,13 @@ const styles = StyleSheet.create({
     width: 7,
     height: 7,
     borderRadius: Radius.pill,
-    backgroundColor: ObsidianPalette.indigo,
+    backgroundColor: ObsidianPalette.emerald,
   },
   zenPillText: {
     color: '#A5B4FC',
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: '800',
-    letterSpacing: 1.1,
+    letterSpacing: 1,
   },
   exitBtn: {
     width: 38,
@@ -409,9 +495,9 @@ const styles = StyleSheet.create({
   },
   subInfo: {
     color: '#8E96A5',
-    fontSize: 13,
+    fontSize: 12,
     textAlign: 'center',
-    lineHeight: 19,
+    lineHeight: 18,
   },
   controlsWrap: {
     width: '100%',

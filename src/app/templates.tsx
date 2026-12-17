@@ -10,6 +10,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
@@ -32,6 +33,7 @@ import {
   deleteTemplate,
   deleteTemplateItem,
   getTemplatesWithItems,
+  updateTemplateAutoApply,
   updateTemplateWeekdays,
 } from '@/db/repository';
 import { EnergyLevel, TemplateWithItems, TimeSlot } from '@/types/models';
@@ -81,6 +83,17 @@ export default function TemplatesScreen() {
       : [...tpl.weekdays, day];
     await updateTemplateWeekdays(tpl.id, nextDays);
     await loadTemplates();
+  };
+
+  const handleToggleAutoApply = async (tpl: TemplateWithItems, enabled: boolean) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    await updateTemplateAutoApply(tpl.id, enabled);
+    await loadTemplates();
+    showToast(
+      enabled
+        ? `"${tpl.name}" seçili günlerde sabah otomatik yüklenecek`
+        : 'Otomatik yükleme kapatıldı'
+    );
   };
 
   const toggleNewTplDay = (day: number) => {
@@ -254,6 +267,21 @@ export default function TemplatesScreen() {
                       );
                     })}
                   </View>
+                </View>
+
+                <View style={styles.autoApplyRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.autoApplyTitle}>Sabah Otomatik Yükle</Text>
+                    <Text style={styles.autoApplySub}>
+                      Seçili günlerde uygulamayı açınca görevler direkt eklenir
+                    </Text>
+                  </View>
+                  <Switch
+                    value={tpl.auto_apply === 1}
+                    onValueChange={(val) => handleToggleAutoApply(tpl, val)}
+                    trackColor={{ false: colors.surfaceElevated, true: tpl.color }}
+                    thumbColor={colors.white}
+                  />
                 </View>
 
                 <View style={styles.cardActions}>
@@ -560,6 +588,27 @@ const makeStyles = (colors: ThemePalette) =>
       color: colors.textMuted,
       fontSize: 11,
       fontWeight: '600',
+    },
+    autoApplyRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      backgroundColor: colors.bg,
+      borderWidth: 1,
+      borderColor: colors.borderSubtle,
+      borderRadius: Radius.md,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+    },
+    autoApplyTitle: {
+      color: colors.text,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    autoApplySub: {
+      color: colors.textMuted,
+      fontSize: 11,
+      marginTop: 1,
     },
     cardActions: {
       flexDirection: 'row',

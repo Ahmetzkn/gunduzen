@@ -24,7 +24,7 @@ export interface Task {
   sort_order: number;
   duration_min: number;
   actual_focus_min: number;
-  deep_work_bonus: number; // extra minutes beyond planned duration
+  deep_work_bonus: number;
   energy_level: EnergyLevel;
   xp_earned: number;
   created_at: string;
@@ -39,6 +39,7 @@ export interface Template {
   icon: string;
   /** JS weekday numbers: 0 = Pazar, 1 = Pzt ... 6 = Cmt */
   weekdays: number[];
+  auto_apply: number; // 0 or 1
   created_at: string;
 }
 
@@ -55,6 +56,15 @@ export interface TemplateItem {
 
 export interface TemplateWithItems extends Template {
   items: TemplateItem[];
+}
+
+export interface PinnedChip {
+  id: number;
+  title: string;
+  duration_min: number;
+  energy_level: EnergyLevel;
+  time_slot: TimeSlot;
+  sort_order: number;
 }
 
 export interface DailyLog {
@@ -87,14 +97,6 @@ export interface ReminderSetting {
   notification_id: string | null;
 }
 
-export interface QuickChip {
-  title: string;
-  duration_min: number;
-  energy_level: EnergyLevel;
-  time_slot: TimeSlot;
-  usageCount: number;
-}
-
 export interface WeeklyFreezeStatus {
   usedThisWeek: boolean;
   frozenDateThisWeek: string | null;
@@ -122,7 +124,7 @@ export interface DailyTrendPoint {
   total: number;
   isClosed: boolean;
   isFrozen: boolean;
-  hitTarget: boolean; // (rate >= 70 && total > 0) || isFrozen
+  hitTarget: boolean;
 }
 
 export interface ReasonStat {
@@ -186,6 +188,7 @@ export interface BackupPayload {
     color: string;
     icon: string;
     weekdays: string;
+    auto_apply?: number;
     created_at: string;
   }>;
   template_items: TemplateItem[];
@@ -193,4 +196,5 @@ export interface BackupPayload {
   reason_tags: ReasonTag[];
   reminders: ReminderSetting[];
   streak_freezes?: Array<{ date: string; created_at: string }>;
+  pinned_chips?: PinnedChip[];
 }
