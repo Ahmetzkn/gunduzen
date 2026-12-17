@@ -9,6 +9,7 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Switch,
   Text,
@@ -32,7 +33,9 @@ import {
   createTemplate,
   deleteTemplate,
   deleteTemplateItem,
+  exportSingleTemplateJson,
   getTemplatesWithItems,
+  importSingleTemplateJson,
   updateTemplateAutoApply,
   updateTemplateWeekdays,
 } from '@/db/repository';
@@ -55,6 +58,8 @@ export default function TemplatesScreen() {
   const [tplWeekdays, setTplWeekdays] = useState<number[]>([1, 2, 3, 4, 5]);
 
   const [addItemForTplId, setAddItemForTplId] = useState<number | null>(null);
+  const [importModalVisible, setImportModalVisible] = useState(false);
+  const [importJsonText, setImportJsonText] = useState('');
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -186,6 +191,36 @@ export default function TemplatesScreen() {
     await loadTemplates();
   };
 
+  const handleShareTemplate = async (tpl: TemplateWithItems) => {
+    try {
+      const json = await exportSingleTemplateJson(tpl.id);
+      await Share.share({
+        title: `GünDüzen Şablonu: ${tpl.name}`,
+        message: json,
+      });
+    } catch {
+      showToast('Şablon paylaşılamadı.');
+    }
+  };
+
+  const handleImportTemplate = async () => {
+    if (!importJsonText.trim()) return;
+    try {
+      const res = await importSingleTemplateJson(importJsonText);
+      setImportModalVisible(false);
+      setImportJsonText('');
+      await loadTemplates();
+      setExpandedId(res.templateId);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      showToast(`"${res.name}" eklendi (${res.itemCount} görev)`);
+    } catch (err) {
+      Alert.alert(
+        'Şablon İçe Aktarılamadı',
+        err instanceof Error ? err.message : 'Geçersiz şablon verisi.'
+      );
+    }
+  };
+
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <View style={styles.header}>
@@ -195,12 +230,21 @@ export default function TemplatesScreen() {
             Gün ata → Bugün ekranında otomatik önerilsin
           </Text>
         </View>
-        <Pressable
-          onPress={() => setNewTplModal(true)}
-          style={({ pressed }) => [styles.newBtn, pressed && { opacity: 0.85 }]}>
-          <Ionicons name="add" size={18} color={colors.white} />
-          <Text style={styles.newBtnText}>Yeni</Text>
-        </Pressable>
+        <View style={styles.headerActions}>
+          <Pressable
+            onPress={() => setImportModalVisible(true)}
+            style={({ pressed }) => [styles.importBtn, pressed && { opacity: 0.85 }]}>
+            <Ionicons name="download-outline" size={16} color={colors.text} />
+            <Text style={styles.importBtnText}>İçe Aktar</Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => setNewTplModal(true)}
+            style={({ pressed }) => [styles.newBtn, pressed && { opacity: 0.85 }]}>
+            <Ionicons name="add" size={18} color={colors.white} />
+            <Text style={styles.newBtnText}>Yeni</Text>
+          </Pressable>
+        </View>
       </View>
 
       <ScrollView
@@ -306,6 +350,13 @@ export default function TemplatesScreen() {
                     style={styles.secondaryBtn}>
                     <Ionicons name="add" size={16} color={colors.text} />
                     <Text style={styles.secondaryBtnText}>Madde Ekle</Text>
+                  </Pressable>
+
+                  <Pressable
+                    onPress={() => handleShareTemplate(tpl)}
+                    style={styles.deleteTplBtn}
+                    accessibilityLabel="Şablonu paylaş">
+                    <Ionicons name="share-outline" size={16} color={colors.textSecondary} />
                   </Pressable>
 
                   <Pressable
@@ -451,6 +502,54 @@ export default function TemplatesScreen() {
         </KeyboardAvoidingView>
       </Modal>
 
+      <Modal
+        visible={importModalVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setImportModalVisible(false)}>
+        <KeyboardAvoidingView
+          style={styles.backdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <Pressable
+            style={styles.dismissArea}
+            onPress={() => setImportModalVisible(false)}
+          />
+          <View style={styles.sheet}>
+            <View style={styles.handle} />
+            <Text style={styles.sheetTitle}>Şablon İçe Aktar (JSON)</Text>
+            <Text style={styles.tplDesc}>
+              Mevcut görevlerin veya diğer şablonların silinmez; sadece yeni şablon olarak
+              eklenir.
+            </Text>
+
+            <TextInput
+              value={importJsonText}
+              onChangeText={setImportJsonText}
+              placeholder='{"type": "gunduzen_template", "name": "...", "items": [...]}'
+              placeholderTextColor={colors.textMuted}
+              style={[
+                styles.input,
+                { minHeight: 130, textAlignVertical: 'top', marginTop: 12 },
+              ]}
+              multiline
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+
+            <Pressable
+              onPress={handleImportTemplate}
+              disabled={!importJsonText.trim()}
+              style={[
+                styles.createBtn,
+                { marginTop: 14 },
+                !importJsonText.trim() && { opacity: 0.4 },
+              ]}>
+              <Text style={styles.createBtnText}>Şablonu Ekle</Text>
+            </Pressable>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
       <AddTaskModal
         visible={addItemForTplId !== null}
         heading="Şablona Görev Ekle"
@@ -485,6 +584,27 @@ const makeStyles = (colors: ThemePalette) =>
       color: colors.textSecondary,
       fontSize: 12,
       marginTop: 2,
+    },
+    headerActions: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+    },
+    importBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      paddingHorizontal: 10,
+      paddingVertical: 9,
+      borderRadius: Radius.md,
+    },
+    importBtnText: {
+      color: colors.text,
+      fontSize: 12,
+      fontWeight: '700',
     },
     newBtn: {
       flexDirection: 'row',

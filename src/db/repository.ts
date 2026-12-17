@@ -867,6 +867,93 @@ export async function applyTemplateToDate(
   return { addedCount, skippedCount };
 }
 
+export async function exportSingleTemplateJson(templateId: number): Promise<string> {
+  const all = await getTemplatesWithItems();
+  const tpl = all.find((t) => t.id === templateId);
+  if (!tpl) {
+    throw new Error('Şablon bulunamadı.');
+  }
+  return JSON.stringify(
+    {
+      type: 'gunduzen_template',
+      version: 1,
+      name: tpl.name,
+      description: tpl.description,
+      color: tpl.color,
+      weekdays: tpl.weekdays,
+      auto_apply: tpl.auto_apply === 1,
+      items: tpl.items.map((item) => ({
+        title: item.title,
+        time_slot: item.time_slot,
+        time_label: item.time_label,
+        duration_min: item.duration_min,
+        energy_level: item.energy_level,
+      })),
+    },
+    null,
+    2
+  );
+}
+
+export async function importSingleTemplateJson(rawJson: string): Promise<{
+  templateId: number;
+  name: string;
+  itemCount: number;
+}> {
+  let parsed: {
+    type?: string;
+    name?: string;
+    description?: string | null;
+    color?: string;
+    weekdays?: number[];
+    auto_apply?: boolean;
+    items?: Array<{
+      title?: string;
+      time_slot?: TimeSlot;
+      time_label?: string | null;
+      duration_min?: number;
+      energy_level?: EnergyLevel;
+    }>;
+  };
+
+  try {
+    parsed = JSON.parse(rawJson.trim());
+  } catch {
+    throw new Error('Geçersiz JSON metni. Şablon kodunun tamamını kopyaladığından emin ol.');
+  }
+
+  if (!parsed.name || !Array.isArray(parsed.items)) {
+    throw new Error('Bu metin geçerli bir GünDüzen şablonu değil.');
+  }
+
+  const templateId = await createTemplate({
+    name: parsed.name,
+    description: parsed.description ?? null,
+    color: parsed.color ?? '#6366F1',
+    weekdays: Array.isArray(parsed.weekdays) ? parsed.weekdays : [],
+  });
+
+  if (parsed.auto_apply) {
+    await updateTemplateAutoApply(templateId, true);
+  }
+
+  let itemCount = 0;
+  for (const item of parsed.items) {
+    if (!item.title?.trim()) continue;
+    await addTemplateItem({
+      template_id: templateId,
+      title: item.title.trim(),
+      time_slot: item.time_slot ?? 'esnek',
+      time_label: item.time_label ?? null,
+      duration_min: item.duration_min ?? 30,
+      energy_level: item.energy_level ?? 'normal',
+    });
+    itemCount++;
+  }
+
+  return { templateId, name: parsed.name.trim(), itemCount };
+}
+
 // ---------------- REASON TAGS ----------------
 
 export async function getReasonTags(): Promise<ReasonTag[]> {

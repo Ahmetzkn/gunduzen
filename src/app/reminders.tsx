@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { useFocusEffect } from 'expo-router';
+import * as Updates from 'expo-updates';
 import React, { useCallback, useMemo, useState } from 'react';
 import {
   Alert,
@@ -44,6 +45,7 @@ import { OnboardingProfile, ReasonTag, ReminderSetting } from '@/types/models';
 import { formatTime } from '@/utils/date';
 
 const QUOTA_PRESETS = [60, 90, 120, 150, 180];
+const APP_BUILD_LABEL = 'v2.0.2 (OTA)';
 
 export default function RemindersScreen() {
   const { mode, colors, changeTheme } = useAppTheme();
@@ -67,6 +69,38 @@ export default function RemindersScreen() {
   const [restoreModal, setRestoreModal] = useState(false);
   const [restoreText, setRestoreText] = useState('');
   const [onboardingPreview, setOnboardingPreview] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+
+  const handleCheckOtaUpdate = async () => {
+    if (checkingUpdate) return;
+    setCheckingUpdate(true);
+    try {
+      const check = await Updates.checkForUpdateAsync();
+      if (check.isAvailable) {
+        showToast('Yeni güncelleme indiriliyor...');
+        await Updates.fetchUpdateAsync();
+        Alert.alert(
+          'Güncelleme Hazır! 🚀',
+          'Yeni sürüm indirildi. Şimdi yeniden başlatıp uygulayalım mı?',
+          [
+            { text: 'Sonra', style: 'cancel' },
+            {
+              text: 'Yeniden Başlat',
+              onPress: () => {
+                Updates.reloadAsync().catch(() => {});
+              },
+            },
+          ]
+        );
+      } else {
+        showToast(`Uygulama güncel (${APP_BUILD_LABEL}) ✓`);
+      }
+    } catch {
+      showToast(`Sürüm: ${APP_BUILD_LABEL} (çevrimdışı veya geliştirme modu)`);
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -526,6 +560,19 @@ export default function RemindersScreen() {
               Kurulum Sihirbazını &amp; Hazır Profilleri Aç
             </Text>
             <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+          </Pressable>
+
+          <Pressable
+            onPress={handleCheckOtaUpdate}
+            disabled={checkingUpdate}
+            style={({ pressed }) => [styles.wizardRow, pressed && { opacity: 0.8 }]}>
+            <Ionicons name="cloud-download-outline" size={16} color={colors.indigo} />
+            <Text style={styles.wizardRowText}>
+              {checkingUpdate
+                ? 'Güncelleme kontrol ediliyor...'
+                : `Güncelleme Kontrol Et · ${APP_BUILD_LABEL}`}
+            </Text>
+            <Ionicons name="refresh-outline" size={15} color={colors.textMuted} />
           </Pressable>
         </View>
       </ScrollView>
