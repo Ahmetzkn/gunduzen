@@ -1,9 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  KeyboardAvoidingView,
+  Keyboard,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -14,6 +13,7 @@ import {
 
 import { MOOD_OPTIONS, Radius, Spacing, ThemePalette } from '@/constants/theme';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import { DayMood, DayScoreSummary } from '@/types/models';
 
 interface CloseDayModalProps {
@@ -36,6 +36,7 @@ export function CloseDayModal({
 
   const [mood, setMood] = useState<DayMood>('verimli');
   const [summaryNote, setSummaryNote] = useState('');
+  const keyboardHeight = useKeyboardHeight(visible);
 
   useEffect(() => {
     if (visible) {
@@ -49,10 +50,14 @@ export function CloseDayModal({
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <KeyboardAvoidingView
-        style={styles.backdrop}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <Pressable style={styles.dismissArea} onPress={onClose} />
+      <View style={[styles.backdrop, { paddingBottom: keyboardHeight }]}>
+        <Pressable
+          style={styles.dismissArea}
+          onPress={() => {
+            Keyboard.dismiss();
+            onClose();
+          }}
+        />
 
         <View style={styles.sheet}>
           <View style={styles.handle} />
@@ -142,16 +147,19 @@ export function CloseDayModal({
               multiline
               maxLength={180}
             />
-
-            <Pressable
-              onPress={() => onConfirmCloseDay(mood, summaryNote.trim())}
-              style={({ pressed }) => [styles.sealBtn, pressed && { opacity: 0.85 }]}>
-              <Ionicons name="lock-closed" size={18} color={colors.white} />
-              <Text style={styles.sealBtnText}>Günü Mühürle</Text>
-            </Pressable>
           </ScrollView>
+
+          <Pressable
+            onPress={() => {
+              Keyboard.dismiss();
+              onConfirmCloseDay(mood, summaryNote.trim());
+            }}
+            style={({ pressed }) => [styles.sealBtn, pressed && { opacity: 0.85 }]}>
+            <Ionicons name="lock-closed" size={18} color={colors.white} />
+            <Text style={styles.sealBtnText}>Günü Mühürle</Text>
+          </Pressable>
         </View>
-      </KeyboardAvoidingView>
+      </View>
     </Modal>
   );
 }

@@ -5,7 +5,7 @@ import * as Updates from 'expo-updates';
 import React, { useCallback, useMemo, useState } from 'react';
 import {
   Alert,
-  KeyboardAvoidingView,
+  Keyboard,
   Modal,
   Platform,
   Pressable,
@@ -22,6 +22,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { OnboardingModal } from '@/components/OnboardingModal';
 import { Radius, Spacing, TAG_COLORS, ThemePalette } from '@/constants/theme';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import {
   addReasonTag,
   addReminder,
@@ -45,7 +46,7 @@ import { OnboardingProfile, ReasonTag, ReminderSetting } from '@/types/models';
 import { formatTime } from '@/utils/date';
 
 const QUOTA_PRESETS = [60, 90, 120, 150, 180];
-const APP_BUILD_LABEL = 'v2.0.2 (OTA)';
+const APP_BUILD_LABEL = 'v2.0.3 (OTA)';
 
 export default function RemindersScreen() {
   const { mode, colors, changeTheme } = useAppTheme();
@@ -70,6 +71,7 @@ export default function RemindersScreen() {
   const [restoreText, setRestoreText] = useState('');
   const [onboardingPreview, setOnboardingPreview] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const keyboardHeight = useKeyboardHeight(remModal || restoreModal);
 
   const handleCheckOtaUpdate = async () => {
     if (checkingUpdate) return;
@@ -589,63 +591,75 @@ export default function RemindersScreen() {
         transparent
         animationType="slide"
         onRequestClose={() => setRemModal(false)}>
-        <KeyboardAvoidingView
-          style={styles.backdrop}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <Pressable style={styles.dismissArea} onPress={() => setRemModal(false)} />
+        <View style={[styles.backdrop, { paddingBottom: keyboardHeight }]}>
+          <Pressable
+            style={styles.dismissArea}
+            onPress={() => {
+              Keyboard.dismiss();
+              setRemModal(false);
+            }}
+          />
           <View style={styles.sheet}>
             <View style={styles.handle} />
             <Text style={styles.sheetTitle}>
               {editingRem ? 'Hatırlatıcıyı Düzenle' : 'Yeni Hatırlatıcı'}
             </Text>
 
-            <View style={styles.timePickerRow}>
-              <View style={styles.stepperCol}>
-                <Pressable onPress={() => adjustHour(1)} style={styles.stepBtn}>
-                  <Ionicons name="chevron-up" size={20} color={colors.text} />
-                </Pressable>
-                <Text style={styles.stepVal}>{String(remHour).padStart(2, '0')}</Text>
-                <Pressable onPress={() => adjustHour(-1)} style={styles.stepBtn}>
-                  <Ionicons name="chevron-down" size={20} color={colors.text} />
-                </Pressable>
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              style={styles.sheetScroll}>
+              <View style={styles.timePickerRow}>
+                <View style={styles.stepperCol}>
+                  <Pressable onPress={() => adjustHour(1)} style={styles.stepBtn}>
+                    <Ionicons name="chevron-up" size={20} color={colors.text} />
+                  </Pressable>
+                  <Text style={styles.stepVal}>{String(remHour).padStart(2, '0')}</Text>
+                  <Pressable onPress={() => adjustHour(-1)} style={styles.stepBtn}>
+                    <Ionicons name="chevron-down" size={20} color={colors.text} />
+                  </Pressable>
+                </View>
+
+                <Text style={styles.timeColon}>:</Text>
+
+                <View style={styles.stepperCol}>
+                  <Pressable onPress={() => adjustMinute(5)} style={styles.stepBtn}>
+                    <Ionicons name="chevron-up" size={20} color={colors.text} />
+                  </Pressable>
+                  <Text style={styles.stepVal}>{String(remMinute).padStart(2, '0')}</Text>
+                  <Pressable onPress={() => adjustMinute(-5)} style={styles.stepBtn}>
+                    <Ionicons name="chevron-down" size={20} color={colors.text} />
+                  </Pressable>
+                </View>
               </View>
 
-              <Text style={styles.timeColon}>:</Text>
+              <Text style={styles.label}>Başlık</Text>
+              <TextInput
+                value={remTitle}
+                onChangeText={setRemTitle}
+                placeholder="Örn: Yurda Dönüş / Geçiş Anı"
+                placeholderTextColor={colors.textMuted}
+                style={styles.input}
+                maxLength={50}
+              />
 
-              <View style={styles.stepperCol}>
-                <Pressable onPress={() => adjustMinute(5)} style={styles.stepBtn}>
-                  <Ionicons name="chevron-up" size={20} color={colors.text} />
-                </Pressable>
-                <Text style={styles.stepVal}>{String(remMinute).padStart(2, '0')}</Text>
-                <Pressable onPress={() => adjustMinute(-5)} style={styles.stepBtn}>
-                  <Ionicons name="chevron-down" size={20} color={colors.text} />
-                </Pressable>
-              </View>
-            </View>
-
-            <Text style={styles.label}>Başlık</Text>
-            <TextInput
-              value={remTitle}
-              onChangeText={setRemTitle}
-              placeholder="Örn: Yurda Dönüş / Geçiş Anı"
-              placeholderTextColor={colors.textMuted}
-              style={styles.input}
-              maxLength={50}
-            />
-
-            <Text style={styles.label}>Bildirim Mesajı</Text>
-            <TextInput
-              value={remBody}
-              onChangeText={setRemBody}
-              placeholder="Kendine ne hatırlatmak istersin?"
-              placeholderTextColor={colors.textMuted}
-              style={[styles.input, { minHeight: 64, textAlignVertical: 'top' }]}
-              multiline
-              maxLength={140}
-            />
+              <Text style={styles.label}>Bildirim Mesajı</Text>
+              <TextInput
+                value={remBody}
+                onChangeText={setRemBody}
+                placeholder="Kendine ne hatırlatmak istersin?"
+                placeholderTextColor={colors.textMuted}
+                style={[styles.input, { height: 74, textAlignVertical: 'top' }]}
+                multiline
+                maxLength={140}
+              />
+            </ScrollView>
 
             <Pressable
-              onPress={handleSaveReminder}
+              onPress={() => {
+                Keyboard.dismiss();
+                handleSaveReminder();
+              }}
               disabled={!remTitle.trim() || !remBody.trim()}
               style={[
                 styles.saveBtn,
@@ -654,7 +668,7 @@ export default function RemindersScreen() {
               <Text style={styles.saveBtnText}>Kaydet</Text>
             </Pressable>
           </View>
-        </KeyboardAvoidingView>
+        </View>
       </Modal>
 
       {/* Restore JSON Backup Modal */}
@@ -663,10 +677,14 @@ export default function RemindersScreen() {
         transparent
         animationType="slide"
         onRequestClose={() => setRestoreModal(false)}>
-        <KeyboardAvoidingView
-          style={styles.backdrop}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <Pressable style={styles.dismissArea} onPress={() => setRestoreModal(false)} />
+        <View style={[styles.backdrop, { paddingBottom: keyboardHeight }]}>
+          <Pressable
+            style={styles.dismissArea}
+            onPress={() => {
+              Keyboard.dismiss();
+              setRestoreModal(false);
+            }}
+          />
           <View style={styles.sheet}>
             <View style={styles.handle} />
             <Text style={styles.sheetTitle}>JSON Yedekten Geri Yükle</Text>
@@ -679,23 +697,25 @@ export default function RemindersScreen() {
               onChangeText={setRestoreText}
               placeholder='{"app": "gunduzen", "version": 2, ...}'
               placeholderTextColor={colors.textMuted}
-              style={[
-                styles.input,
-                { minHeight: 130, textAlignVertical: 'top', marginTop: 12 },
-              ]}
+              style={styles.jsonInput}
               multiline
+              scrollEnabled
+              textAlignVertical="top"
               autoCapitalize="none"
               autoCorrect={false}
             />
 
             <Pressable
-              onPress={handleImportBackup}
+              onPress={() => {
+                Keyboard.dismiss();
+                handleImportBackup();
+              }}
               disabled={!restoreText.trim()}
               style={[styles.saveBtn, !restoreText.trim() && { opacity: 0.4 }]}>
               <Text style={styles.saveBtnText}>Verileri Geri Yükle</Text>
             </Pressable>
           </View>
-        </KeyboardAvoidingView>
+        </View>
       </Modal>
 
       <OnboardingModal
@@ -1041,7 +1061,23 @@ const makeStyles = (colors: ThemePalette) =>
       borderColor: colors.border,
       paddingHorizontal: Spacing.xl,
       paddingTop: 10,
-      paddingBottom: 28,
+      paddingBottom: 22,
+      maxHeight: '86%',
+    },
+    sheetScroll: {
+      flexGrow: 0,
+    },
+    jsonInput: {
+      backgroundColor: colors.bg,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: Radius.md,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      color: colors.text,
+      fontSize: 13,
+      height: 135,
+      marginTop: 10,
     },
     handle: {
       width: 40,

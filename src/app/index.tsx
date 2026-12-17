@@ -4,9 +4,8 @@ import { useFocusEffect } from 'expo-router';
 import React, { useCallback, useMemo, useState } from 'react';
 import {
   Alert,
-  KeyboardAvoidingView,
+  Keyboard,
   Modal,
-  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -31,6 +30,7 @@ import {
   ThemePalette,
 } from '@/constants/theme';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import {
   addPinnedChip,
   addReasonTag,
@@ -111,6 +111,7 @@ export default function TodayScreen() {
   const [focusTask, setFocusTask] = useState<Task | null>(null);
   const [chipManagerVisible, setChipManagerVisible] = useState(false);
   const [newChipInput, setNewChipInput] = useState('');
+  const chipKeyboardHeight = useKeyboardHeight(chipManagerVisible);
   const [reasonSheet, setReasonSheet] = useState<{
     visible: boolean;
     mode: 'fail' | 'partial';
@@ -894,12 +895,13 @@ export default function TodayScreen() {
         transparent
         animationType="slide"
         onRequestClose={() => setChipManagerVisible(false)}>
-        <KeyboardAvoidingView
-          style={styles.backdrop}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <View style={[styles.backdrop, { paddingBottom: chipKeyboardHeight }]}>
           <Pressable
             style={styles.dismissArea}
-            onPress={() => setChipManagerVisible(false)}
+            onPress={() => {
+              Keyboard.dismiss();
+              setChipManagerVisible(false);
+            }}
           />
           <View style={styles.sheet}>
             <View style={styles.handle} />
@@ -911,7 +913,10 @@ export default function TodayScreen() {
                 </Text>
               </View>
               <Pressable
-                onPress={() => setChipManagerVisible(false)}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  setChipManagerVisible(false);
+                }}
                 style={styles.closeBtn}>
                 <Ionicons name="close" size={18} color={colors.textSecondary} />
               </Pressable>
@@ -935,7 +940,8 @@ export default function TodayScreen() {
             </View>
 
             <ScrollView
-              style={{ maxHeight: 260 }}
+              style={{ maxHeight: 220 }}
+              keyboardShouldPersistTaps="handled"
               contentContainerStyle={{ gap: 8, paddingTop: 10 }}>
               {pinnedChips.map((chip) => (
                 <View key={chip.id} style={styles.chipManageRow}>
@@ -956,7 +962,7 @@ export default function TodayScreen() {
               ))}
             </ScrollView>
           </View>
-        </KeyboardAvoidingView>
+        </View>
       </Modal>
 
       <AddTaskModal

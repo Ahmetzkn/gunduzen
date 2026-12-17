@@ -4,9 +4,8 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import React, { useCallback, useMemo, useState } from 'react';
 import {
   Alert,
-  KeyboardAvoidingView,
+  Keyboard,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   Share,
@@ -27,6 +26,7 @@ import {
   ThemePalette,
 } from '@/constants/theme';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import {
   addTemplateItem,
   applyTemplateToDate,
@@ -60,6 +60,7 @@ export default function TemplatesScreen() {
   const [addItemForTplId, setAddItemForTplId] = useState<number | null>(null);
   const [importModalVisible, setImportModalVisible] = useState(false);
   const [importJsonText, setImportJsonText] = useState('');
+  const keyboardHeight = useKeyboardHeight(newTplModal || importModalVisible);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -421,85 +422,97 @@ export default function TemplatesScreen() {
         transparent
         animationType="slide"
         onRequestClose={() => setNewTplModal(false)}>
-        <KeyboardAvoidingView
-          style={styles.backdrop}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <Pressable style={styles.dismissArea} onPress={() => setNewTplModal(false)} />
+        <View style={[styles.backdrop, { paddingBottom: keyboardHeight }]}>
+          <Pressable
+            style={styles.dismissArea}
+            onPress={() => {
+              Keyboard.dismiss();
+              setNewTplModal(false);
+            }}
+          />
           <View style={styles.sheet}>
             <View style={styles.handle} />
             <Text style={styles.sheetTitle}>Yeni Rutin Şablonu</Text>
 
-            <Text style={styles.label}>Şablon Adı</Text>
-            <TextInput
-              value={tplName}
-              onChangeText={setTplName}
-              placeholder="Örn: Sınav Haftası Günü"
-              placeholderTextColor={colors.textMuted}
-              style={styles.input}
-              autoFocus
-              maxLength={45}
-            />
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              style={styles.sheetScroll}>
+              <Text style={styles.label}>Şablon Adı</Text>
+              <TextInput
+                value={tplName}
+                onChangeText={setTplName}
+                placeholder="Örn: Sınav Haftası Günü"
+                placeholderTextColor={colors.textMuted}
+                style={styles.input}
+                autoFocus
+                maxLength={45}
+              />
 
-            <Text style={styles.label}>Kısa Açıklama (İsteğe bağlı)</Text>
-            <TextInput
-              value={tplDesc}
-              onChangeText={setTplDesc}
-              placeholder="Hangi günler için kullanacaksın?"
-              placeholderTextColor={colors.textMuted}
-              style={styles.input}
-              maxLength={90}
-            />
+              <Text style={styles.label}>Kısa Açıklama (İsteğe bağlı)</Text>
+              <TextInput
+                value={tplDesc}
+                onChangeText={setTplDesc}
+                placeholder="Hangi günler için kullanacaksın?"
+                placeholderTextColor={colors.textMuted}
+                style={styles.input}
+                maxLength={90}
+              />
 
-            <Text style={styles.label}>Hangi Günlerde Önerilsin?</Text>
-            <View style={styles.weekdayRow}>
-              {WEEKDAY_PILLS.map((wp) => {
-                const active = tplWeekdays.includes(wp.day);
-                return (
-                  <Pressable
-                    key={wp.day}
-                    onPress={() => toggleNewTplDay(wp.day)}
-                    style={[
-                      styles.dayPill,
-                      active && {
-                        backgroundColor: `${tplColor}28`,
-                        borderColor: tplColor,
-                      },
-                    ]}>
-                    <Text
+              <Text style={styles.label}>Hangi Günlerde Önerilsin?</Text>
+              <View style={styles.weekdayRow}>
+                {WEEKDAY_PILLS.map((wp) => {
+                  const active = tplWeekdays.includes(wp.day);
+                  return (
+                    <Pressable
+                      key={wp.day}
+                      onPress={() => toggleNewTplDay(wp.day)}
                       style={[
-                        styles.dayPillText,
-                        active && { color: colors.text, fontWeight: '800' },
+                        styles.dayPill,
+                        active && {
+                          backgroundColor: `${tplColor}28`,
+                          borderColor: tplColor,
+                        },
                       ]}>
-                      {wp.short}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+                      <Text
+                        style={[
+                          styles.dayPillText,
+                          active && { color: colors.text, fontWeight: '800' },
+                        ]}>
+                        {wp.short}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
 
-            <Text style={styles.label}>Renk Vurgusu</Text>
-            <View style={styles.colorRow}>
-              {TAG_COLORS.map((c) => (
-                <Pressable
-                  key={c}
-                  onPress={() => setTplColor(c)}
-                  style={[
-                    styles.colorCircle,
-                    { backgroundColor: c },
-                    tplColor === c && styles.colorCircleSelected,
-                  ]}
-                />
-              ))}
-            </View>
+              <Text style={styles.label}>Renk Vurgusu</Text>
+              <View style={styles.colorRow}>
+                {TAG_COLORS.map((c) => (
+                  <Pressable
+                    key={c}
+                    onPress={() => setTplColor(c)}
+                    style={[
+                      styles.colorCircle,
+                      { backgroundColor: c },
+                      tplColor === c && styles.colorCircleSelected,
+                    ]}
+                  />
+                ))}
+              </View>
+            </ScrollView>
 
             <Pressable
-              onPress={handleCreateTemplate}
+              onPress={() => {
+                Keyboard.dismiss();
+                handleCreateTemplate();
+              }}
               disabled={!tplName.trim()}
               style={[styles.createBtn, !tplName.trim() && { opacity: 0.4 }]}>
               <Text style={styles.createBtnText}>Şablonu Oluştur</Text>
             </Pressable>
           </View>
-        </KeyboardAvoidingView>
+        </View>
       </Modal>
 
       <Modal
@@ -507,16 +520,28 @@ export default function TemplatesScreen() {
         transparent
         animationType="slide"
         onRequestClose={() => setImportModalVisible(false)}>
-        <KeyboardAvoidingView
-          style={styles.backdrop}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <View style={[styles.backdrop, { paddingBottom: keyboardHeight }]}>
           <Pressable
             style={styles.dismissArea}
-            onPress={() => setImportModalVisible(false)}
+            onPress={() => {
+              Keyboard.dismiss();
+              setImportModalVisible(false);
+            }}
           />
           <View style={styles.sheet}>
             <View style={styles.handle} />
-            <Text style={styles.sheetTitle}>Şablon İçe Aktar (JSON)</Text>
+            <View style={styles.sheetHeaderRow}>
+              <Text style={styles.sheetTitle}>Şablon İçe Aktar (JSON)</Text>
+              <Pressable
+                onPress={() => {
+                  Keyboard.dismiss();
+                  setImportModalVisible(false);
+                }}
+                hitSlop={10}>
+                <Ionicons name="close" size={20} color={colors.textSecondary} />
+              </Pressable>
+            </View>
+
             <Text style={styles.tplDesc}>
               Mevcut görevlerin veya diğer şablonların silinmez; sadece yeni şablon olarak
               eklenir.
@@ -527,27 +552,29 @@ export default function TemplatesScreen() {
               onChangeText={setImportJsonText}
               placeholder='{"type": "gunduzen_template", "name": "...", "items": [...]}'
               placeholderTextColor={colors.textMuted}
-              style={[
-                styles.input,
-                { minHeight: 130, textAlignVertical: 'top', marginTop: 12 },
-              ]}
+              style={styles.jsonInput}
               multiline
+              scrollEnabled
+              textAlignVertical="top"
               autoCapitalize="none"
               autoCorrect={false}
             />
 
             <Pressable
-              onPress={handleImportTemplate}
+              onPress={() => {
+                Keyboard.dismiss();
+                handleImportTemplate();
+              }}
               disabled={!importJsonText.trim()}
               style={[
                 styles.createBtn,
-                { marginTop: 14 },
+                { marginTop: 12 },
                 !importJsonText.trim() && { opacity: 0.4 },
               ]}>
               <Text style={styles.createBtnText}>Şablonu Ekle</Text>
             </Pressable>
           </View>
-        </KeyboardAvoidingView>
+        </View>
       </Modal>
 
       <AddTaskModal
@@ -849,7 +876,29 @@ const makeStyles = (colors: ThemePalette) =>
       borderColor: colors.border,
       paddingHorizontal: Spacing.xl,
       paddingTop: 10,
-      paddingBottom: 28,
+      paddingBottom: 22,
+      maxHeight: '86%',
+    },
+    sheetScroll: {
+      flexGrow: 0,
+    },
+    sheetHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: 4,
+    },
+    jsonInput: {
+      backgroundColor: colors.bg,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: Radius.md,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      color: colors.text,
+      fontSize: 13,
+      height: 135,
+      marginTop: 10,
     },
     handle: {
       width: 40,

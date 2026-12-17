@@ -1,9 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  KeyboardAvoidingView,
+  Keyboard,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -14,6 +13,7 @@ import {
 
 import { ENERGY_META, Radius, Spacing, ThemePalette } from '@/constants/theme';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import { EnergyLevel, TimeSlot } from '@/types/models';
 import { TIME_SLOT_LIST, TIME_SLOT_META } from '@/utils/date';
 
@@ -59,6 +59,7 @@ export function AddTaskModal({
   const [timeLabel, setTimeLabel] = useState(initialTimeLabel ?? '');
   const [duration, setDuration] = useState(initialDuration);
   const [energy, setEnergy] = useState<EnergyLevel>(initialEnergy);
+  const keyboardHeight = useKeyboardHeight(visible);
 
   useEffect(() => {
     if (visible) {
@@ -84,24 +85,35 @@ export function AddTaskModal({
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <KeyboardAvoidingView
-        style={styles.backdrop}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <Pressable style={styles.dismissArea} onPress={onClose} />
+      <View style={[styles.backdrop, { paddingBottom: keyboardHeight }]}>
+        <Pressable
+          style={styles.dismissArea}
+          onPress={() => {
+            Keyboard.dismiss();
+            onClose();
+          }}
+        />
 
         <View style={styles.sheet}>
           <View style={styles.handle} />
 
           <View style={styles.header}>
             <Text style={styles.heading}>{heading}</Text>
-            <Pressable onPress={onClose} hitSlop={10} style={styles.closeBtn}>
+            <Pressable
+              onPress={() => {
+                Keyboard.dismiss();
+                onClose();
+              }}
+              hitSlop={10}
+              style={styles.closeBtn}>
               <Ionicons name="close" size={20} color={colors.textSecondary} />
             </Pressable>
           </View>
 
           <ScrollView
             showsVerticalScrollIndicator={false}
-            keyboardShouldPersistTaps="handled">
+            keyboardShouldPersistTaps="handled"
+            style={{ flexGrow: 0 }}>
             <Text style={styles.label}>Görev Adı</Text>
             <TextInput
               value={title}
@@ -194,21 +206,24 @@ export function AddTaskModal({
               style={styles.input}
               maxLength={20}
             />
-
-            <Pressable
-              onPress={handleSave}
-              disabled={!title.trim()}
-              style={({ pressed }) => [
-                styles.submitBtn,
-                !title.trim() && styles.submitBtnDisabled,
-                pressed && { opacity: 0.85 },
-              ]}>
-              <Ionicons name="checkmark" size={18} color={colors.white} />
-              <Text style={styles.submitBtnText}>{submitLabel}</Text>
-            </Pressable>
           </ScrollView>
+
+          <Pressable
+            onPress={() => {
+              Keyboard.dismiss();
+              handleSave();
+            }}
+            disabled={!title.trim()}
+            style={({ pressed }) => [
+              styles.submitBtn,
+              !title.trim() && styles.submitBtnDisabled,
+              pressed && { opacity: 0.85 },
+            ]}>
+            <Ionicons name="checkmark" size={18} color={colors.white} />
+            <Text style={styles.submitBtnText}>{submitLabel}</Text>
+          </Pressable>
         </View>
-      </KeyboardAvoidingView>
+      </View>
     </Modal>
   );
 }

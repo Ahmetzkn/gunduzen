@@ -1,9 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  KeyboardAvoidingView,
+  Keyboard,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -19,6 +18,7 @@ import {
   VISUAL_EXCUSE_MATRIX,
 } from '@/constants/theme';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import { ReasonTag, Task } from '@/types/models';
 
 interface ReasonSheetModalProps {
@@ -49,6 +49,7 @@ export function ReasonSheetModal({
   const [showNoteInput, setShowNoteInput] = useState(false);
   const [addingTag, setAddingTag] = useState(false);
   const [newTagText, setNewTagText] = useState('');
+  const keyboardHeight = useKeyboardHeight(visible);
 
   useEffect(() => {
     if (visible) {
@@ -79,10 +80,14 @@ export function ReasonSheetModal({
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <KeyboardAvoidingView
-        style={styles.backdrop}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <Pressable style={styles.dismissArea} onPress={onClose} />
+      <View style={[styles.backdrop, { paddingBottom: keyboardHeight }]}>
+        <Pressable
+          style={styles.dismissArea}
+          onPress={() => {
+            Keyboard.dismiss();
+            onClose();
+          }}
+        />
 
         <View style={styles.sheet}>
           <View style={styles.handle} />
@@ -243,7 +248,7 @@ export function ReasonSheetModal({
             </View>
           )}
         </View>
-      </KeyboardAvoidingView>
+      </View>
     </Modal>
   );
 }
